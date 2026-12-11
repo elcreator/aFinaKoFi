@@ -8,3 +8,6 @@
 - Accepted events are kept token-free in `afina_kofi_events` until an event handler processes them (`KofiEventStore::drain()` for the backlog). Quarantined events are kept there too, as `quarantined`.
 - Data subject find, export and erase of the stored events through aFina's `evo.SubjectData`.
 - The verifier hands aFina a token-free copy of the payload (`VerifiedWebhook::$storedBody`), so receipt bodies kept under `webhooks.store_body`, the queued handoff or quarantine never hold the verification token. Requires `elcreator/afina` ^0.1.27.
+- Payment facts for donations, subscription payments, commissions and shop orders, keyed by Ko-fi transaction id, announced as `PaymentCaptured` events without personal data.
+- `afinakofi:drain` (every minute) for the pending backlog; failing events are counted and quarantined after `events.max_attempts`; health shows pending and quarantined counts.
+- `afinakofi:scrub-events` (hourly) minimises processed events after `events.scrub_processed_after_days`.

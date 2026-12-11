@@ -15,7 +15,9 @@ It needs aFina only: no sCommerce, no Finance layer.
 - Answers aFina's data subject requests (`afina:subject:find|export|erase`, event `evo.SubjectData`) for these events, matched by the payload email or a Ko-fi transaction id among the external ids. Export and erase follow aFina's `privacy.shared_subject` switch. Erasure keeps only the payment fields of the payload (type, ids, amount, currency, tier, shop items), so a redelivery cannot restore the data and a pending event is still processed.
 - Ko-fi dashboard test sends go to the `test` environment only: a `live` connection refuses them, so test them on a `test` connection.
 
-Turning payments (donations, subscriptions, commissions, shop orders) into facts arrives in the next releases.
+- Turns every payment (donation, subscription payment, commission, shop order) into an aFina canonical fact (provider `kofi`, kind `captured`) keyed by family and Ko-fi transaction id, so a resend under a new message id is the same fact. The amount is Ko-fi's decimal string in the currency's minor units (`"3.00"` USD is 300, `"500"` JPY is 500), in exactly the currency Ko-fi sent. Each new fact is announced as a `PaymentCaptured` event (no allocations, no fees, its environment); `extras` carry only the family, the tier and first-payment flag of a subscription, and the shop items' `direct_link_code`, `variation_name` and `quantity`. Names, emails, messages, the URL, shipping addresses and Discord ids never reach a fact or an event. Each dashboard test send is its own `test` fact.
+- `php artisan afinakofi:drain` processes pending events (scheduled every minute). An event the fact handler refuses (unknown currency, invalid amount) is quarantined at once; one whose processing keeps failing is quarantined after `events.max_attempts` (5) tries, so it never holds up the others. Connection health shows the pending and quarantined counts.
+- `php artisan afinakofi:scrub-events` (scheduled hourly) removes the supporter details from processed events after `events.scrub_processed_after_days` (30); the payment fields stay, so a redelivery is still recognised. Pending and quarantined events are left as they are.
 
 ## Install
 
@@ -23,7 +25,7 @@ Turning payments (donations, subscriptions, commissions, shop orders) into facts
 composer require elcreator/afinakofi
 ```
 
-aFina (>= 0.1.20) and Evolution CMS ^3.5.9 are required.
+aFina (>= 0.1.27) and Evolution CMS ^3.5.9 are required.
 
 ## Set up in Ko-fi
 
@@ -37,7 +39,7 @@ aFina (>= 0.1.20) and Evolution CMS ^3.5.9 are required.
 Ko-fi has no REST API and sends webhooks only when a payment is made. Therefore:
 
 - cancelling a subscription is not reported;
-- refunds and chargebacks are not reported;
+- refunds and chargebacks are not reported: if you refund a supporter in Ko-fi or PayPal/Stripe, record the refund by hand in aFina if your books need it;
 - fees are not reported;
 - past transactions cannot be read back; only a CSV export from the Ko-fi dashboard is available.
 
