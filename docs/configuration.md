@@ -22,6 +22,22 @@ connection form follows aFina's permissions.
 The file is merged under `cms.settings.aFinaKoFi`. To override a key, return only that key from
 `core/custom/config/cms/settings/aFinaKoFi.php`. Keys without an environment variable can only be set in that file.
 
+The merge is shallow: only the top-level keys (`enable`, `events`, `button`) are merged. If your file returns `events` or
+`button`, that whole group replaces the package default, and the sibling keys you leave out are gone. Return every key of
+the group:
+
+```php
+return [
+    'button' => [
+        'slug' => 'myname',
+        'text' => '',
+        'color' => '#FF5E5B',
+    ],
+];
+```
+
+A `button` group without `slug` renders no button, even if `AFINAKOFI_BUTTON_SLUG` is set.
+
 | Key | Environment variable | Type, default | Meaning | Details |
 | --- | --- | --- | --- | --- |
 | `enable` | `AFINAKOFI_ENABLE` | bool, `true` | Turns the package on. When off, the connector, the payment fact handler and the schedules are not registered. Stored events stay subject to find, export and erase. | [Payment facts](payment-facts.md) |
