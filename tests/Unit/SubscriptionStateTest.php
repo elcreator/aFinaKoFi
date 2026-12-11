@@ -247,8 +247,9 @@ it('scrubs without a link when the store has no subscriber keys', function () {
 });
 
 it('finds and erases a subscriber by recomputing the key from the email', function () {
-    ($this->pay)(kofiPaidAt(KOFI_T0));
-    ($this->pay)(kofiPaidAt(KOFI_T0, ['email' => 'al@example.com']));
+    ($this->pay)($jo = kofiPaidAt(KOFI_T0));
+    ($this->pay)($al = kofiPaidAt(KOFI_T0, ['email' => 'al@example.com']));
+    $link = fn (KofiEvent $e) => DB::table('kofi_applied_transactions')->where('transaction_id', $e->data['kofi_transaction_id'])->value('subscriber_key');
     $data = new KofiSubjectData($this->keys);
 
     expect($data->count('Jo.Example@example.com', []))->toBe(1)
@@ -256,7 +257,9 @@ it('finds and erases a subscriber by recomputing the key from the email', functi
         ->and($data->erase('jo.example@example.com', [], 'admin', 'request'))->toBe(1)
         ->and(DB::table('kofi_subscriptions')->count())->toBe(1)
         ->and($data->count('jo.example@example.com', []))->toBe(0)
-        ->and($data->count(null, []))->toBe(0);
+        ->and($data->count(null, []))->toBe(0)
+        ->and($link($jo))->toBeNull()
+        ->and($link($al))->toBe(DB::table('kofi_subscriptions')->value('subscriber_key'));
 });
 
 it('finds, exports and erases subscription state for a request that names only a transaction id', function () {

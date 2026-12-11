@@ -17,6 +17,9 @@ final class KofiSubjectData
 {
     public const TABLE = 'afina_kofi_events';
 
+    /** Where a subject's data can be: events, subscription state, and the transaction-to-subscriber link. */
+    public const LOCATIONS = [self::TABLE, SubscriptionStateHandler::TABLE, SubscriptionStateHandler::APPLIED_TABLE];
+
     /** Payload fields that hold no personal data; everything else, unknown fields included, is erased. */
     public const KEPT_FIELDS = [
         'type', 'message_id', 'timestamp', 'is_public', 'amount', 'currency', 'kofi_transaction_id', 'url',

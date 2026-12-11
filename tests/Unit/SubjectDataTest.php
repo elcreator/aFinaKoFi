@@ -31,7 +31,7 @@ beforeEach(function () {
 });
 
 it('finds and exports the subject\'s stored events, quarantined ones included', function () {
-    expect(($this->ask)('find', true))->toBe([['package' => 'aFinaKoFi', 'locations' => ['afina_kofi_events'], 'found' => 2]]);
+    expect(($this->ask)('find', true))->toBe([['package' => 'aFinaKoFi', 'locations' => ['afina_kofi_events', 'kofi_subscriptions', 'kofi_applied_transactions'], 'found' => 2]]);
 
     $exported = ($this->ask)('export', false)[0]['exported'];
 
