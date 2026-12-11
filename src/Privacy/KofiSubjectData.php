@@ -54,14 +54,7 @@ final class KofiSubjectData
         $now = Carbon::now();
 
         foreach ($this->rows($email, $externalIds) as $row) {
-            $payload = array_intersect_key(json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR), array_flip(self::KEPT_FIELDS));
-
-            if (isset($payload['shop_items'])) {
-                $payload['shop_items'] = is_array($payload['shop_items']) ? array_values(array_map(
-                    static fn ($item) => is_array($item) ? array_intersect_key($item, array_flip(self::KEPT_ITEM_FIELDS)) : null,
-                    $payload['shop_items'],
-                )) : null;
-            }
+            $payload = self::minimise(json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR));
 
             $count += DB::table(self::TABLE)->where('id', $row->id)->whereNull('erased_at')->update([
                 'payload' => json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
@@ -71,6 +64,26 @@ final class KofiSubjectData
         }
 
         return $count;
+    }
+
+    /**
+     * The payload down to the payment fields, as erasure and the retention scrub keep it.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public static function minimise(array $payload): array
+    {
+        $payload = array_intersect_key($payload, array_flip(self::KEPT_FIELDS));
+
+        if (isset($payload['shop_items'])) {
+            $payload['shop_items'] = is_array($payload['shop_items']) ? array_values(array_map(
+                static fn ($item) => is_array($item) ? array_intersect_key($item, array_flip(self::KEPT_ITEM_FIELDS)) : null,
+                $payload['shop_items'],
+            )) : null;
+        }
+
+        return $payload;
     }
 
     public static function email(?string $email): ?string

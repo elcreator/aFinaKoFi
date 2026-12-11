@@ -9,6 +9,14 @@
 return [
     'enable' => (bool) env('AFINAKOFI_ENABLE', true),
 
+    'events' => [
+        // Failed handler runs before a stored event is quarantined instead of retried.
+        'max_attempts' => 5,
+        // Days after which a processed event loses the supporter's name, email, message, shipping
+        // and Discord ids; the payment fields stay, so a redelivery is still recognised.
+        'scrub_processed_after_days' => 30,
+    ],
+
     // Page button: the Ko-fi page name, label (empty = default) and colour. Snippet parameters override these.
     'button' => [
         'slug' => (string) env('AFINAKOFI_BUTTON_SLUG', ''),

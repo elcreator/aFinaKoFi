@@ -16,6 +16,8 @@ return [
 
     'health_ok' => 'The connection is ready to receive notifications.',
     'health_intake_missing' => 'Ko-fi notifications cannot be received yet: the webhook intake is not installed.',
+    'health_events_quarantined' => ':count Ko-fi event(s) could not be processed and were set aside for review.',
+    'health_events_pending' => ':count Ko-fi event(s) are waiting to be processed (afinakofi:drain runs every minute).',
     'health_token' => 'Verification token',
     'health_token_missing' => 'The verification token is not set. Copy it from Settings, API, Webhooks in your Ko-fi account.',
     'health_status' => 'Connection status',
