@@ -367,8 +367,14 @@ it('keeps the event pending when the handler fails and processes it once on the 
     expect($intake->handle($publicId, kofiRequest(kofiLive()))->status)->toBe(503)
         ->and(DB::table('afina_kofi_events')->value('status'))->toBe('pending')
         ->and($intake->handle($publicId, kofiRequest(kofiLive()))->status)->toBe(200)
-        ->and($intake->handle($publicId, kofiRequest(kofiLive()))->status)->toBe(200)
-        ->and($handler->done)->toBe(1)
+        ->and($handler->done)->toBe(0);
+
+    DB::table('afina_kofi_events')->update(['next_attempt_at' => \Carbon\Carbon::now()->subSecond()]);
+
+    // The kernel receipt is done, so the held event is finished by drain once due.
+    (new \Elcreator\aFinaKoFi\Webhooks\KofiEventStore())->drain($handler, $this->repo);
+
+    expect($handler->done)->toBe(1)
         ->and(DB::table('afina_kofi_events')->count())->toBe(1)
         ->and(DB::table('afina_kofi_events')->value('status'))->toBe('processed');
 });

@@ -14,7 +14,7 @@ Every payment (donation, subscription payment, commission, shop order) becomes a
 
 ## Drain
 
-`php artisan afinakofi:drain` processes pending events (scheduled every minute). An event the fact handler refuses (unknown currency, invalid amount) is quarantined at once; one whose processing keeps failing is quarantined after `events.max_attempts` (5) tries, so it never holds up the others. Connection health names the pending and quarantined counts.
+`php artisan afinakofi:drain` processes pending events (scheduled every minute). An event the fact handler refuses (unknown currency, invalid amount) is quarantined at once; one whose processing keeps failing is quarantined after `events.max_attempts` (5) tries, so it never holds up the others. A failed event is retried after 1, 2, 4... minutes (at most `events.max_backoff_minutes`, 60); the drain skips it until then. `php artisan afinakofi:requeue --id=12 --id=13`, `--connection=<id>` or `--all-quarantined` returns quarantined events to pending with a fresh attempt count (`--dry-run` only counts; no filter is refused). Events whose body was erased or scrubbed, and test-environment events, are not returned and are reported. Connection health names the pending and quarantined counts.
 
 ## Scrub
 
