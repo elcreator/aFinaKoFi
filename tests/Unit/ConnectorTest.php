@@ -328,48 +328,14 @@ it('prints the webhook URL with the console command and refuses other providers'
         ->and($missing)->toBe(1);
 });
 
-it('turns degraded with a loud warning while aFina stores raw webhook bodies, which carry the token', function () {
+it('stays healthy while aFina stores webhook bodies, since the stored copy carries no token', function () {
+    $this->app['config']->set('cms.settings.aFina.webhooks', ['handoff' => 'queued', 'store_body' => true]);
+    (new aFinaKoFiServiceProvider($this->app))->register();
     $repo = kofiRepository();
-    $stored = true;
-    $connector = new KofiConnector($repo, fn () => 'https://site.example.test', fn () => true, function () use (&$stored) {
-        return $stored;
-    });
-    $connection = kofiConnection($repo);
-    $report = $connector->health($connection);
+    $this->app->instance(\Elcreator\aFina\Connections\ConnectionRepository::class, $repo);
+    $report = $this->app->make(KofiConnector::class)->health(kofiConnection($repo));
 
-    // Degraded keeps the connection receiving: refusing would make Ko-fi drop real payments.
-    expect($report['status'])->toBe('degraded')
-        ->and($report['ok'])->toBeFalse()
-        ->and($report['checks']['body_storage'])->toBe('warning')
-        ->and($report['message'])->toContain('health_body_stored')
-        ->and($report['message'])->toContain($connector->webhookUrl($connection));
-
-    $source = new \Elcreator\aFina\Connections\ConnectorConnectionSource(tap(new ConnectorRegistry(), fn ($r) => $r->register(KofiConnector::manifest())));
-    $this->app->instance(KofiConnector::class, $connector);
-
-    expect($source->check($connection, null)->status)->toBe('degraded');
-
-    // A real failure still wins and is named first.
-    $bare = kofiConnection($repo, 'live', false, 'active', 'no-token');
-
-    expect($connector->health($bare))->not->toHaveKey('status')
-        ->and($connector->health($bare)['message'])->toContain('health_token_missing');
-
-    $stored = false;
-
-    expect($connector->health($connection))->not->toHaveKey('status')
-        ->and($connector->health($connection)['ok'])->toBeTrue()
-        ->and($connector->health($connection)['checks'])->not->toHaveKey('body_storage');
-});
-
-it('treats store_body and the queued handoff of aFina as storing bodies', function () {
-    $config = new \Illuminate\Config\Repository();
-
-    expect(aFinaKoFiServiceProvider::kernelStoresBodies($config))->toBeFalse();
-
-    $config->set('cms.settings.aFina.webhooks.handoff', 'queued');
-    expect(aFinaKoFiServiceProvider::kernelStoresBodies($config))->toBeTrue();
-
-    $config->set('cms.settings.aFina.webhooks', ['handoff' => 'inline', 'store_body' => true]);
-    expect(aFinaKoFiServiceProvider::kernelStoresBodies($config))->toBeTrue();
+    expect($report)->not->toHaveKey('status')
+        ->and($report['checks'])->not->toHaveKey('body_storage')
+        ->and($report['message'])->not->toContain('health_body_stored');
 });

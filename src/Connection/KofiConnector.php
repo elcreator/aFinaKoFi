@@ -21,13 +21,11 @@ final class KofiConnector implements ConnectorInterface
     /**
      * @param \Closure(): string    $siteUrl     public base URL of the site
      * @param \Closure(): bool|null $intakeReady whether a `kofi` webhook verifier is registered; null means not
-     * @param \Closure(): bool|null $bodyStored  whether aFina stores raw webhook bodies; null means not
      */
     public function __construct(
         private ConnectionRepository $connections,
         private \Closure $siteUrl,
         private ?\Closure $intakeReady = null,
-        private ?\Closure $bodyStored = null,
     ) {
     }
 
@@ -137,26 +135,12 @@ final class KofiConnector implements ConnectorInterface
             $failures[] = 'aFinaKoFi::global.health_intake_missing';
         }
 
-        // The raw body carries the token in plain text and aFina has no per-connector redaction, so
-        // stored bodies leak it. Degraded, not error: deliveries keep being accepted.
-        $bodyStored = $this->bodyStored !== null && ($this->bodyStored)();
-        $status = null;
-
-        if ($bodyStored) {
-            $checks['body_storage'] = 'warning';
-
-            if ($failures === []) {
-                $failures[] = 'aFinaKoFi::global.health_body_stored';
-                $status = 'degraded';
-            }
-        }
-
         $checks['webhook_url'] = $webhookUrl;
         $checks['page_url'] = $pageUrl;
 
         // The URL goes into every message: the connections page shows only the message, and the
         // address is needed to finish setup even while a check still fails.
-        $report = [
+        return [
             'ok' => $failures === [],
             'message' => self::translate($failures === [] ? 'aFinaKoFi::global.health_ok' : $failures[0])
                 . ' ' . self::translate('aFinaKoFi::global.webhook_url_help') . ' ' . $webhookUrl,
@@ -164,8 +148,6 @@ final class KofiConnector implements ConnectorInterface
             'page_url' => $pageUrl,
             'checks' => $checks,
         ];
-
-        return $status === null ? $report : ['status' => $status] + $report;
     }
 
     private static function translate(string $key): string
