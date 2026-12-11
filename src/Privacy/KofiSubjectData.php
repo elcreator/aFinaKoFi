@@ -33,7 +33,9 @@ final class KofiSubjectData
     /** @param list<string> $externalIds */
     public function count(?string $email, array $externalIds): int
     {
-        return count($this->rows($email, $externalIds)) + count($this->subscriptions($email));
+        $rows = $this->rows($email, $externalIds);
+
+        return count($rows) + count($this->subscriptions($email, $rows));
     }
 
     /**
@@ -42,17 +44,18 @@ final class KofiSubjectData
      */
     public function export(?string $email, array $externalIds): array
     {
+        $rows = $this->rows($email, $externalIds);
         $subscriptions = array_map(static fn (object $row): array => [
             'connection_id' => $row->connection_id, 'environment' => $row->environment, 'type' => 'subscription_state',
             'status' => $row->status, 'tier_name' => $row->tier_name,
             'first_payment_at' => (int) $row->first_payment_at, 'last_payment_at' => (int) $row->last_payment_at,
-        ], $this->subscriptions($email));
+        ], $this->subscriptions($email, $rows));
 
         return array_merge(array_map(static fn (object $row): array => [
             'connection_id' => $row->connection_id, 'environment' => $row->environment, 'type' => $row->type,
             'status' => $row->status, 'received_at' => (string) $row->received_at,
             'payload' => json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR),
-        ], $this->rows($email, $externalIds)), $subscriptions);
+        ], $rows), $subscriptions);
     }
 
     /** @param list<string> $externalIds */
@@ -65,12 +68,15 @@ final class KofiSubjectData
         $count = 0;
         $now = Carbon::now();
 
+        $rows = $this->rows($email, $externalIds);
+
         // Subscriber keys are HMACs of the email: found by recomputing them per connection, then deleted.
-        foreach ($this->subscriptions($email) as $row) {
+        // Resolved before the scrub below removes the emails a transaction-id match carries.
+        foreach ($this->subscriptions($email, $rows) as $row) {
             $count += DB::table(SubscriptionStateHandler::TABLE)->where('id', $row->id)->delete();
         }
 
-        foreach ($this->rows($email, $externalIds) as $row) {
+        foreach ($rows as $row) {
             $payload = self::minimise(json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR));
 
             $count += DB::table(self::TABLE)->where('id', $row->id)->whereNull('erased_at')->update([
@@ -111,15 +117,24 @@ final class KofiSubjectData
     }
 
     /**
-     * The subject's subscription state rows. Only a connection that has a subscriber secret can have any.
+     * The subject's subscription state rows, keyed by the given email and by the emails in the subject's
+     * matched events (a transaction-id-only request has no email of its own). Only a connection that has a
+     * subscriber secret can have any.
      *
+     * @param list<object> $rows the subject's not yet erased events
      * @return list<object>
      */
-    private function subscriptions(?string $email): array
+    private function subscriptions(?string $email, array $rows): array
     {
-        $email = self::email($email);
+        $emails = [];
 
-        if ($email === null || $this->keys === null || !DB::getSchemaBuilder()->hasTable(SubscriptionStateHandler::TABLE)) {
+        foreach ([$email, ...array_map(static fn (object $row) => self::payloadEmail($row->payload), $rows)] as $candidate) {
+            if (($candidate = self::email($candidate)) !== null) {
+                $emails[$candidate] = true;
+            }
+        }
+
+        if ($emails === [] || $this->keys === null || !DB::getSchemaBuilder()->hasTable(SubscriptionStateHandler::TABLE)) {
             return [];
         }
 
@@ -127,13 +142,22 @@ final class KofiSubjectData
 
         foreach (DB::table(SubscriptionStateHandler::TABLE)->distinct()->pluck('connection_id') as $connectionId) {
             try {
-                $key = $this->keys->find($this->keys->connection((string) $connectionId), $email);
+                $connection = $this->keys->connection((string) $connectionId);
             } catch (\Elcreator\aFina\Connections\ConnectionException) {
                 continue; // a deleted connection took its secret: those rows cannot be tied to anyone
             }
 
-            if ($key !== null) {
-                array_push($found, ...DB::table(SubscriptionStateHandler::TABLE)->where('connection_id', $connectionId)->where('subscriber_key', $key)->get()->all());
+            $keys = [];
+
+            foreach (array_keys($emails) as $candidate) {
+                if (($key = $this->keys->find($connection, $candidate)) !== null) {
+                    $keys[$key] = true;
+                }
+            }
+
+            if ($keys !== []) {
+                array_push($found, ...DB::table(SubscriptionStateHandler::TABLE)->where('connection_id', $connectionId)
+                    ->whereIn('subscriber_key', array_keys($keys))->orderBy('id')->get()->all());
             }
         }
 
@@ -160,8 +184,7 @@ final class KofiSubjectData
 
         DB::table(self::TABLE)->whereNull('erased_at')->orderBy('id')->chunkById(500, function ($rows) use ($email, $ids, &$found): void {
             foreach ($rows as $row) {
-                $payload = json_decode($row->payload, true);
-                $rowEmail = is_array($payload) && is_string($payload['email'] ?? null) ? self::email($payload['email']) : null;
+                $rowEmail = self::payloadEmail($row->payload);
 
                 if (($email !== null && $rowEmail === $email) || isset($ids[$row->kofi_transaction_id])) {
                     $found[] = $row;
@@ -170,5 +193,12 @@ final class KofiSubjectData
         });
 
         return $found;
+    }
+
+    private static function payloadEmail(mixed $json): ?string
+    {
+        $payload = is_string($json) ? json_decode($json, true) : null;
+
+        return is_array($payload) && is_string($payload['email'] ?? null) ? self::email($payload['email']) : null;
     }
 }

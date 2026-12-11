@@ -9,6 +9,7 @@ use Elcreator\aFinaKoFi\Subscriptions\SubscriberKeys;
 use Elcreator\aFinaKoFi\Subscriptions\SubscriptionHealth;
 use Elcreator\aFinaKoFi\Subscriptions\SubscriptionStateHandler as State;
 use Elcreator\aFinaKoFi\Webhooks\KofiEvent;
+use Elcreator\aFinaKoFi\Webhooks\KofiEventStore;
 use Illuminate\Support\Facades\DB;
 
 const KOFI_DAY = 86400;
@@ -193,6 +194,27 @@ it('finds and erases a subscriber by recomputing the key from the email', functi
         ->and(DB::table('kofi_subscriptions')->count())->toBe(1)
         ->and($data->count('jo.example@example.com', []))->toBe(0)
         ->and($data->count(null, []))->toBe(0);
+});
+
+it('finds, exports and erases subscription state for a request that names only a transaction id', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $al = kofiPaidAt(KOFI_T0, ['email' => 'al@example.com']);
+    ($this->pay)($jo);
+    ($this->pay)($al);
+    $store = new KofiEventStore();
+    $store->keep($this->connection, $jo, 'live');
+    $store->keep($this->connection, $al, 'live');
+    $data = new KofiSubjectData($this->keys);
+    $tx = [$jo->data['kofi_transaction_id']];
+
+    $exported = $data->export(null, $tx);
+
+    expect($data->count(null, $tx))->toBe(2)
+        ->and(array_column($exported, 'type'))->toContain('subscription_state')
+        ->and($data->erase(null, $tx, 'admin', 'request'))->toBe(2)
+        ->and(DB::table('kofi_subscriptions')->count())->toBe(1)
+        ->and($data->count('al@example.com', []))->toBe(2)
+        ->and($data->count('jo.example@example.com', []))->toBe(0);
 });
 
 it('lapses through the scheduled command and registers it', function () {
