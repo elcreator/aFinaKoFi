@@ -108,8 +108,8 @@ it('has no page URL without a page name', function () {
 
 it('reports local health, warns about a non-https site and never exposes the token', function () {
     $repo = kofiRepository();
-    $secure = new KofiConnector($repo, fn () => 'https://site.example.test');
-    $plain = new KofiConnector($repo, fn () => 'http://site.example.test');
+    $secure = new KofiConnector($repo, fn () => 'https://site.example.test', fn () => true);
+    $plain = new KofiConnector($repo, fn () => 'http://site.example.test', fn () => true);
 
     $ready = $secure->health(kofiConnection($repo, 'test'));
     $missing = $secure->health(kofiConnection($repo, 'live', false, 'active', 'other-one'));
@@ -198,7 +198,7 @@ it('exposes English messages and every used key exists', function () {
 
 it('recovers from error status once the settings are fine and exposes the URLs in kernel checks', function () {
     $repo = kofiRepository();
-    $connector = new KofiConnector($repo, fn () => 'https://site.example.test');
+    $connector = new KofiConnector($repo, fn () => 'https://site.example.test', fn () => true);
     $connection = kofiConnection($repo, 'live', true, 'error');
     $report = $connector->health($connection);
 
@@ -239,4 +239,80 @@ it('requires a real minimum aFina version', function () {
     $composer = json_decode((string) file_get_contents(kofiPath('composer.json')), true);
 
     expect($composer['require']['elcreator/afina'])->toBe('^0.1.20');
+});
+
+it('puts the webhook URL into the ready message', function () {
+    $repo = kofiRepository();
+    $connector = new KofiConnector($repo, fn () => 'https://site.example.test', fn () => true);
+    $connection = kofiConnection($repo);
+    $report = $connector->health($connection);
+
+    expect($report['ok'])->toBeTrue()
+        ->and($report['message'])->toContain($connector->webhookUrl($connection));
+});
+
+it('is not ready while no kofi webhook verifier is registered, and turns ready once it is', function () {
+    $repo = kofiRepository();
+    $registry = new \Elcreator\aFina\Webhooks\WebhookRegistry();
+    $connector = new KofiConnector($repo, fn () => 'https://site.example.test', fn () => $registry->verifier('kofi') !== null);
+    $connection = kofiConnection($repo);
+    $before = $connector->health($connection);
+
+    expect($before['ok'])->toBeFalse()
+        ->and($before['checks']['intake'])->toBe('missing')
+        ->and($before['message'])->toContain('health_intake_missing');
+
+    $registry->register('kofi', new class implements \Elcreator\aFina\Webhooks\ConnectorWebhookVerifierInterface {
+        public function verify(\Elcreator\aFina\Webhooks\WebhookRequest $request, \Elcreator\aFina\Connections\Connection $connection): \Elcreator\aFina\Webhooks\VerifiedWebhook
+        {
+            throw new \LogicException('not called');
+        }
+    });
+
+    expect($connector->health($connection)['ok'])->toBeTrue();
+});
+
+it('reports not ready for a connector built without an intake check', function () {
+    $repo = kofiRepository();
+    $connector = new KofiConnector($repo, fn () => 'https://site.example.test');
+
+    expect($connector->health(kofiConnection($repo))['ok'])->toBeFalse();
+});
+
+it('does not register the connector when disabled in settings', function () {
+    $this->app['config']->set('cms.settings.aFinaKoFi.enable', false);
+    $this->app->singleton(ConnectorRegistry::class);
+
+    (new aFinaKoFiServiceProvider($this->app))->register();
+
+    expect($this->app->make(ConnectorRegistry::class)->has('kofi'))->toBeFalse();
+});
+
+it('prints the webhook URL with the console command and refuses other providers', function () {
+    $repo = kofiRepository();
+    $this->app->instance(\Elcreator\aFina\Connections\ConnectionRepository::class, $repo);
+    $connector = new KofiConnector($repo, fn () => 'https://site.example.test');
+    $connection = kofiConnection($repo);
+    $other = $repo->upsert(new \Elcreator\aFina\Connections\ConnectionChange('other', 'notifications', 'live', 'o', 'active', []));
+    $command = new \Elcreator\aFinaKoFi\Console\WebhookUrlCommand();
+    $run = static function (string $id) use ($command, $repo, $connector): array {
+        $out = new \Symfony\Component\Console\Output\BufferedOutput();
+        $command->setInput(new \Symfony\Component\Console\Input\ArrayInput(['connection' => $id], $command->getDefinition()));
+        $command->setOutput(new \Illuminate\Console\OutputStyle(new \Symfony\Component\Console\Input\ArrayInput([]), $out));
+        $code = $command->handle($repo, $connector);
+
+        return [$code, trim($out->fetch())];
+    };
+    $command->setLaravel($this->app);
+    $this->app->instance(KofiConnector::class, $connector);
+    $this->app->instance('translator', new Translator(new FileLoader(new Filesystem(), kofiPath('lang')), 'en'));
+
+    [$code, $text] = $run($connection->id());
+    [$bad] = $run($other->id());
+    [$missing] = $run('nope');
+
+    expect($code)->toBe(0)
+        ->and($text)->toBe($connector->webhookUrl($connection))
+        ->and($bad)->toBe(1)
+        ->and($missing)->toBe(1);
 });

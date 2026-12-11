@@ -4,7 +4,9 @@ namespace Elcreator\aFinaKoFi;
 
 use Elcreator\aFina\Connections\ConnectionRepository;
 use Elcreator\aFina\Connectors\ConnectorRegistry;
+use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
+use Elcreator\aFinaKoFi\Console\WebhookUrlCommand;
 use EvolutionCMS\ServiceProvider;
 
 /** Registers the Ko-fi connector with the aFina kernel. The package depends on the kernel only. */
@@ -21,7 +23,13 @@ class aFinaKoFiServiceProvider extends ServiceProvider
         $this->app->singleton(KofiConnector::class, fn ($app) => new KofiConnector(
             $app->make(ConnectionRepository::class),
             static fn (): string => (string) evo()->getConfig('site_url', ''),
+            fn (): bool => $this->app->bound(WebhookRegistry::class)
+                && $this->app->make(WebhookRegistry::class)->verifier(KofiConnector::ID) !== null,
         ));
+
+        if (!$this->app->make('config')->get('cms.settings.' . self::NAME . '.enable', true)) {
+            return;
+        }
 
         // The manifest is trusted code, registered once whenever the kernel registry appears.
         $register = static function (ConnectorRegistry $registry): void {
@@ -40,5 +48,7 @@ class aFinaKoFiServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
+
+        $this->commands([WebhookUrlCommand::class]);
     }
 }

@@ -18,8 +18,11 @@ final class KofiConnector implements ConnectorInterface
 {
     public const ID = 'kofi';
 
-    /** @param \Closure(): string $siteUrl public base URL of the site */
-    public function __construct(private ConnectionRepository $connections, private \Closure $siteUrl)
+    /**
+     * @param \Closure(): string    $siteUrl     public base URL of the site
+     * @param \Closure(): bool|null $intakeReady whether a `kofi` webhook verifier is registered; null means not
+     */
+    public function __construct(private ConnectionRepository $connections, private \Closure $siteUrl, private ?\Closure $intakeReady = null)
     {
     }
 
@@ -121,12 +124,22 @@ final class KofiConnector implements ConnectorInterface
 
         $webhookUrl = $this->webhookUrl($connection);
         $pageUrl = $this->pageUrl($connection);
+        $intake = $this->intakeReady !== null && ($this->intakeReady)();
+        $checks['intake'] = $intake ? 'ok' : 'missing';
+
+        // Not ready while the address would answer 404: settings problems are named first.
+        if (!$intake) {
+            $failures[] = 'aFinaKoFi::global.health_intake_missing';
+        }
+
         $checks['webhook_url'] = $webhookUrl;
         $checks['page_url'] = $pageUrl;
 
         return [
             'ok' => $failures === [],
-            'message' => self::translate($failures[0] ?? 'aFinaKoFi::global.health_ok'),
+            'message' => $failures === []
+                ? self::translate('aFinaKoFi::global.health_ok') . ' ' . self::translate('aFinaKoFi::global.webhook_url_help') . ' ' . $webhookUrl
+                : self::translate($failures[0]),
             'webhook_url' => $webhookUrl,
             'page_url' => $pageUrl,
             'checks' => $checks,
