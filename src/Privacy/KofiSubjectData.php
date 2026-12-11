@@ -68,40 +68,44 @@ final class KofiSubjectData
             throw new \InvalidArgumentException('Erasure needs an actor and a reason.');
         }
 
-        $count = 0;
-        $now = Carbon::now();
+        // One transaction: a failed step leaves the subscription in place, so a retry by transaction id still resolves it.
+        // The subscription row is deleted (locked) first, the order the retention backfill locks in.
+        return DB::transaction(function () use ($email, $externalIds, $erasureId): int {
+            $count = 0;
+            $now = Carbon::now();
 
-        $rows = $this->rows($email, $externalIds);
+            $rows = $this->rows($email, $externalIds);
 
-        // Subscriber keys are HMACs of the email: found by recomputing them per connection or through the
-        // transaction link, then deleted. Resolved before the scrub below removes the emails a transaction-id match carries.
-        foreach ($this->subscriptions($email, $externalIds, $rows) as $row) {
-            $count += DB::table(SubscriptionStateHandler::TABLE)->where('id', $row->id)->delete();
+            // Subscriber keys are HMACs of the email: found by recomputing them per connection or through the
+            // transaction link, then deleted. Resolved before the scrub below removes the emails a transaction-id match carries.
+            foreach ($this->subscriptions($email, $externalIds, $rows) as $row) {
+                $count += DB::table(SubscriptionStateHandler::TABLE)->where('id', $row->id)->delete();
 
-            // The applied rows stay as the replay guard; only their tie to the subscriber goes.
-            DB::table(SubscriptionStateHandler::APPLIED_TABLE)->where('connection_id', $row->connection_id)
-                ->where('environment', $row->environment)->where('subscriber_key', $row->subscriber_key)->update(['subscriber_key' => null]);
+                // The applied rows stay as the replay guard; only their tie to the subscriber goes.
+                DB::table(SubscriptionStateHandler::APPLIED_TABLE)->where('connection_id', $row->connection_id)
+                    ->where('environment', $row->environment)->where('subscriber_key', $row->subscriber_key)->update(['subscriber_key' => null]);
 
-            // The scrub must not tie the subscriber's other transactions to them again.
-            DB::table(SubscriptionStateHandler::ERASED_TABLE)->insertOrIgnore([
-                'connection_id' => $row->connection_id, 'environment' => $row->environment,
-                'key_digest' => SubscriberKeys::digest((string) $row->subscriber_key),
-            ]);
+                // The scrub must not tie the subscriber's other transactions to them again.
+                DB::table(SubscriptionStateHandler::ERASED_TABLE)->insertOrIgnore([
+                    'connection_id' => $row->connection_id, 'environment' => $row->environment,
+                    'key_digest' => SubscriberKeys::digest((string) $row->subscriber_key),
+                ]);
 
-            $erasedKeys[$row->connection_id][$row->subscriber_key] = true;
-        }
+                $erasedKeys[$row->connection_id][$row->subscriber_key] = true;
+            }
 
-        foreach ($this->eventsOf($erasedKeys ?? [], $rows) as $row) {
-            $payload = self::minimise(json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR));
+            foreach ($this->eventsOf($erasedKeys ?? [], $rows) as $row) {
+                $payload = self::minimise(json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR));
 
-            $count += DB::table(self::TABLE)->where('id', $row->id)->whereNull('erased_at')->update([
-                'payload' => json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-                'erased_at' => $now, 'erasure_id' => $erasureId === null || $erasureId === '' ? null : mb_substr($erasureId, 0, 64),
-                'updated_at' => $now,
-            ]);
-        }
+                $count += DB::table(self::TABLE)->where('id', $row->id)->whereNull('erased_at')->update([
+                    'payload' => json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                    'erased_at' => $now, 'erasure_id' => $erasureId === null || $erasureId === '' ? null : mb_substr($erasureId, 0, 64),
+                    'updated_at' => $now,
+                ]);
+            }
 
-        return $count;
+            return $count;
+        });
     }
 
     /**

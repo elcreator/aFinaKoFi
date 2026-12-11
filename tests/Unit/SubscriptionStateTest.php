@@ -295,6 +295,37 @@ it('erases the email of the subscriber\'s other events so they never reach a lat
         ->and(DB::table('kofi_subscriptions')->count())->toBe(2);
 });
 
+it('rolls a failed erasure back so a retry by transaction id still finds the subscription', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);
+    $store = new KofiEventStore(null, $this->keys);
+
+    foreach ([$jo, $joRenewal] as $event) {
+        ($this->pay)($event);
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    $data = new KofiSubjectData($this->keys);
+    $tx = [$jo->data['kofi_transaction_id']];
+    $fail = true;
+    DB::listen(function ($query) use (&$fail) {
+        if ($fail && str_contains($query->sql, 'update') && str_contains($query->sql, 'afina_kofi_events')) {
+            throw new RuntimeException('database went away');
+        }
+    });
+
+    expect(fn () => $data->erase(null, $tx, 'admin', 'request'))->toThrow(RuntimeException::class)
+        ->and(DB::table('kofi_subscriptions')->count())->toBe(1)
+        ->and(DB::table('kofi_erased_subscribers')->count())->toBe(0)
+        ->and(DB::table('kofi_applied_transactions')->whereNotNull('subscriber_key')->count())->toBe(2);
+
+    $fail = false;
+
+    expect($data->erase(null, $tx, 'admin', 'request'))->toBe(3)
+        ->and(DB::table('kofi_subscriptions')->count())->toBe(0)
+        ->and(DB::table('afina_kofi_events')->where('payload', 'like', '%jo.example%')->count())->toBe(0);
+});
+
 it('does not relink a subscriber erased right after the retention scrub looked for the erasure', function () {
     $jo = kofiPaidAt(KOFI_T0);
     $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);
