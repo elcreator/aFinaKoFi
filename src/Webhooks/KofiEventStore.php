@@ -24,12 +24,17 @@ final class KofiEventStore
 
     public const DEFAULT_MAX_ATTEMPTS = 5;
 
+    public const DEFAULT_MAX_BACKOFF_MINUTES = 60;
+
     private int $maxAttempts;
+
+    private int $maxBackoffMinutes;
 
     public function __construct(?int $maxAttempts = null)
     {
         $config = Container::getInstance()->bound('config') ? Container::getInstance()->make('config') : null;
         $this->maxAttempts = max(1, $maxAttempts ?? (int) ($config?->get('cms.settings.aFinaKoFi.events.max_attempts', self::DEFAULT_MAX_ATTEMPTS) ?? self::DEFAULT_MAX_ATTEMPTS));
+        $this->maxBackoffMinutes = max(1, (int) ($config?->get('cms.settings.aFinaKoFi.events.max_backoff_minutes', self::DEFAULT_MAX_BACKOFF_MINUTES) ?? self::DEFAULT_MAX_BACKOFF_MINUTES));
     }
 
     /** Keeps the event once per connection and message; a redelivery leaves the stored row as it is. */
@@ -71,14 +76,17 @@ final class KofiEventStore
     {
         $row = DB::table(self::TABLE)->where('connection_id', $connection->id())->where('dedup_key', $dedupKey)->first();
 
-        if ($row !== null && $row->status === 'pending') {
+        // A row waiting out its retry pause is left for drain.
+        if ($row !== null && $row->status === 'pending'
+            && ($row->next_attempt_at === null || Carbon::parse($row->next_attempt_at)->lte(Carbon::now()))) {
             $this->handle($row, $connection, $handler);
         }
     }
 
     /**
      * Hands pending events to the handler, oldest first, e.g. events accepted before a handler was
-     * installed. At most $limit rows are attempted; a failing row counts and is passed over. Returns
+     * installed. Rows still waiting out their retry pause are skipped. At most $limit rows are attempted;
+     * a failing row counts and is passed over. Returns
      * how many were processed.
      */
     public function drain(KofiEventHandler $handler, ConnectionRepository $connections, int $limit = 500): int
@@ -88,10 +96,12 @@ final class KofiEventStore
         $last = 0;
         $found = [];
         $removed = [];
+        $now = Carbon::now();
 
         // Pages by id; events of a removed connection are left out of later pages, so they never fill a batch.
         while ($attempted < $limit) {
             $rows = DB::table(self::TABLE)->where('status', 'pending')->where('id', '>', $last)
+                ->where(fn ($q) => $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', $now))
                 ->when($removed !== [], fn ($q) => $q->whereNotIn('connection_id', array_keys($removed)))
                 ->orderBy('id')->limit($limit - $attempted)->get();
 
@@ -151,10 +161,49 @@ final class KofiEventStore
 
     private function fail(object $row, string $error, bool $quarantine): void
     {
+        $now = Carbon::now();
+        $attempts = (int) ($row->attempts ?? 0) + 1;
+        // 1, 2, 4... minutes, capped.
+        $pause = min($this->maxBackoffMinutes, 2 ** min($attempts - 1, 20));
+
         DB::table(self::TABLE)->where('id', $row->id)->where('status', 'pending')->update([
             'attempts' => DB::raw('attempts + 1'), 'error' => $error,
-            'status' => $quarantine ? 'quarantined' : 'pending', 'updated_at' => Carbon::now(),
+            'status' => $quarantine ? 'quarantined' : 'pending', 'updated_at' => $now,
+            'next_attempt_at' => $quarantine ? null : $now->copy()->addMinutes($pause),
         ]);
+    }
+
+    /**
+     * Returns quarantined events to pending with a fresh attempt count. Test-environment events and
+     * rows whose body was erased or scrubbed are left alone and reported, as they cannot be replayed.
+     * Filters combine: ids and/or one connection; $all takes every quarantined row.
+     *
+     * @param list<int> $ids
+     * @return array{requeued: int, skipped_erased: int, skipped_test: int}
+     */
+    public function requeue(array $ids, ?string $connectionId, bool $all, bool $dryRun = false): array
+    {
+        if ($ids === [] && $connectionId === null && !$all) {
+            throw new \InvalidArgumentException('requeue needs a filter.');
+        }
+
+        $query = fn () => DB::table(self::TABLE)->where('status', 'quarantined')
+            ->when($ids !== [], fn ($q) => $q->whereIn('id', $ids))
+            ->when($connectionId !== null, fn ($q) => $q->where('connection_id', $connectionId));
+        $replayable = fn () => $query()->whereNull('erased_at')->whereNull('scrubbed_at');
+        $target = fn () => $replayable()->where('environment', '!=', 'test');
+
+        $result = [
+            'requeued' => 0,
+            'skipped_erased' => $query()->where(fn ($q) => $q->whereNotNull('erased_at')->orWhereNotNull('scrubbed_at'))->count(),
+            'skipped_test' => $replayable()->where('environment', 'test')->count(),
+        ];
+
+        $result['requeued'] = $dryRun
+            ? $target()->count()
+            : $target()->update(['status' => 'pending', 'attempts' => 0, 'next_attempt_at' => null, 'error' => null, 'updated_at' => Carbon::now()]);
+
+        return $result;
     }
 
     /**
@@ -179,12 +228,16 @@ final class KofiEventStore
         return $count;
     }
 
-    /** @return array{pending: int, quarantined: int} */
+    /** @return array{pending: int, retrying: int, quarantined: int} pending = due now; retrying = waiting out a pause */
     public function counts(string $connectionId): array
     {
         $counts = DB::table(self::TABLE)->where('connection_id', $connectionId)->whereIn('status', ['pending', 'quarantined'])
             ->groupBy('status')->selectRaw('status, count(*) as n')->pluck('n', 'status');
+        $retrying = (int) DB::table(self::TABLE)->where('connection_id', $connectionId)->where('status', 'pending')->where('next_attempt_at', '>', Carbon::now())->count();
 
-        return ['pending' => (int) ($counts['pending'] ?? 0), 'quarantined' => (int) ($counts['quarantined'] ?? 0)];
+        return [
+            'pending' => max(0, (int) ($counts['pending'] ?? 0) - $retrying), 'retrying' => $retrying,
+            'quarantined' => (int) ($counts['quarantined'] ?? 0),
+        ];
     }
 }

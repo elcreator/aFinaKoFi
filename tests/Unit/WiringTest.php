@@ -15,6 +15,7 @@ use Elcreator\aFina\Webhooks\WebhookRequest;
 use Elcreator\aFinaKoFi\aFinaKoFiServiceProvider;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
 use Elcreator\aFinaKoFi\Console\DrainEventsCommand;
+use Elcreator\aFinaKoFi\Console\RequeueEventsCommand;
 use Elcreator\aFinaKoFi\Console\ScrubEventsCommand;
 use Elcreator\aFinaKoFi\Payments\PaymentFactHandler;
 use Elcreator\aFinaKoFi\Webhooks\KofiEvent;
@@ -59,7 +60,7 @@ it('installs the payment fact handler at boot, and a site handler bound first wi
     $provider->register();
     $provider->boot();
 
-    expect($this->app->make(KofiEventHandler::class))->toBeInstanceOf(PaymentFactHandler::class);
+    expect($this->app->make(KofiEventHandler::class))->toBeInstanceOf(Elcreator\aFinaKoFi\Webhooks\ChainedEventHandler::class);
 
     $own = new class implements KofiEventHandler {
         public function handle(Elcreator\aFina\Connections\Connection $connection, KofiEvent $event, string $environment): void
@@ -224,4 +225,15 @@ it('registers nothing but the subject listener while disabled, and everything wh
     expect($off['listeners'])->toBeTrue()
         ->and($off['snippets'])->toBe([])
         ->and($on['snippets'])->toBe(['kofiButton']);
+});
+
+it('requeue command refuses to run without a filter and requeues with one', function () {
+    kofiKeep($this->connection, 'rq-1', 'tx-rq1');
+    DB::table('afina_kofi_events')->where('message_id', 'rq-1')->update(['status' => 'quarantined']);
+
+    expect(kofiRun(new RequeueEventsCommand()))->toContain('give --id')
+        ->and(DB::table('afina_kofi_events')->where('message_id', 'rq-1')->value('status'))->toBe('quarantined')
+        ->and(kofiRun(new RequeueEventsCommand(), ['--all-quarantined' => true, '--dry-run' => true]))->toContain('would requeue 1 events')
+        ->and(kofiRun(new RequeueEventsCommand(), ['--all-quarantined' => true]))->toContain('requeued 1 events')
+        ->and(DB::table('afina_kofi_events')->where('message_id', 'rq-1')->value('status'))->toBe('pending');
 });

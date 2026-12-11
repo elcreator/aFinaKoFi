@@ -42,7 +42,10 @@ A `button` group without `slug` renders no button, even if `AFINAKOFI_BUTTON_SLU
 | --- | --- | --- | --- | --- |
 | `enabled` | `AFINAKOFI_ENABLED` | bool, `true` | Turns the package on. When off, nothing is registered in the core except the data subject listener: no connector, webhook intake, payment fact handler, schedules, commands or `kofiButton` snippet. Migrations, config and language files stay. Stored events stay subject to find, export and erase. | [Payment facts](payment-facts.md) |
 | `events.max_attempts` | none | int, `5` | Failed handler runs before a stored event is quarantined. Values below 1 count as 1. | [Payment facts](payment-facts.md#drain) |
+| `events.max_backoff_minutes` | none | int, `60` | A failed event is retried after 1, 2, 4... minutes, up to this many. | [Payment facts](payment-facts.md#drain) |
 | `events.scrub_processed_after_days` | none | int, `30` | Days after which a processed event loses the supporter's name, email, message, shipping and Discord ids. Payment fields stay. Values below 1 count as 1. | [Payment facts](payment-facts.md#scrub) |
+| `subscriptions.grace_days` | none | int, `3` | Days a subscription stays active after its monthly period ended without a new payment. | [Payment facts](payment-facts.md#facts) |
+| `subscriptions.silent_days` | none | int, `35` | Days without any webhook, while subscriptions are active, before health warns. | [Known limits](known-limits.md) |
 | `button.slug` | `AFINAKOFI_BUTTON_SLUG` | string, empty | Default Ko-fi page name for the button. | [Donation button](button.md) |
 | `button.text` | `AFINAKOFI_BUTTON_TEXT` | string, empty | Default button label. Empty uses the translated default; the label is cut at 60 characters. | [Donation button](button.md) |
 | `button.color` | `AFINAKOFI_BUTTON_COLOR` | string, `#00B9FE` | Default button colour: `#rgb` or `#rrggbb`. Anything else falls back to `#00B9FE`. | [Donation button](button.md) |
@@ -79,12 +82,14 @@ Set in the manager when you add or edit a Ko-fi connection in aFina.
 
 ## Commands
 
-These take no config keys beyond the table above. Both are scheduled by the package when `enabled` is on.
+These take no config keys beyond the table above. The scheduled ones are scheduled by the package when `enabled` is on.
 
 | Command | Schedule | Option |
 | --- | --- | --- |
 | `afinakofi:drain` | every minute | `--limit` (default 500): most events attempted per run. |
 | `afinakofi:scrub-events` | hourly | `--limit` (default 500): most events scrubbed per batch. |
+| `afinakofi:lapse-subscriptions` | hourly | Marks subscriptions lapsed after the period end plus `subscriptions.grace_days`. |
+| `afinakofi:requeue` | manual | Returns quarantined events to pending: `--id`, `--connection`, `--all-quarantined`, `--dry-run`; refuses to run without a filter. |
 | `afinakofi:webhook-url {connection}` | manual | Prints the webhook address of a connection. |
 
 ## When a change takes effect
