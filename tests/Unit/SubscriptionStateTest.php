@@ -84,16 +84,16 @@ it('keeps different subscribers and different connections apart', function () {
     expect($keys)->toHaveCount(3)->and($keys->unique())->toHaveCount(3);
 });
 
-it('renews on the next payment without announcing again, and follows a tier change', function () {
+it('announces a renewal that moves the period end, and follows a tier change', function () {
     ($this->pay)(kofiPaidAt(KOFI_T0));
     $this->now = KOFI_T0 + 30 * KOFI_DAY;
     ($this->pay)(kofiPaidAt($this->now, ['is_first_subscription_payment' => false]));
-    expect(($this->announced)())->toHaveCount(1)->and((int) ($this->row)()->last_payment_at)->toBe(KOFI_T0 + 30 * KOFI_DAY);
+    expect(($this->announced)())->toHaveCount(2)->and((int) ($this->row)()->last_payment_at)->toBe(KOFI_T0 + 30 * KOFI_DAY);
 
     $this->now += 30 * KOFI_DAY;
     ($this->pay)(kofiPaidAt($this->now, ['tier_name' => 'Platinum']));
 
-    expect(($this->row)()->tier_name)->toBe('Platinum')->and(($this->announced)())->toHaveCount(2);
+    expect(($this->row)()->tier_name)->toBe('Platinum')->and(($this->announced)())->toHaveCount(3);
 });
 
 it('lapses after the period end plus grace and not before', function () {
@@ -224,4 +224,11 @@ it('keeps a secret stored by a concurrent first payment instead of overwriting i
 
     expect($this->repo->credentials($this->connection->id())[SubscriberKeys::SECRET])->toBe($other)
         ->and($key)->toBe(hash_hmac('sha256', 'race@example.com', $other));
+});
+
+it('announces a renewal that only moves the period end', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    ($this->pay)(kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY));
+
+    expect(($this->announced)())->toHaveCount(2)->and((int) ($this->row)()->revision)->toBe(2);
 });

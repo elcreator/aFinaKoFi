@@ -136,7 +136,7 @@ final class SubscriptionStateHandler implements KofiEventHandler
         $newest = $paidAt >= (int) $row->last_payment_at;
         $state = $this->state($last);
         $tierNow = $newest && $tier !== null ? $tier : $row->tier_name;
-        $changed = $state['status'] !== $row->status || $tierNow !== $row->tier_name;
+        $changed = $state['status'] !== $row->status || $tierNow !== $row->tier_name || $state['period_end'] !== (int) $row->period_end;
         $revision = (int) $row->revision + ($changed ? 1 : 0);
 
         DB::table(self::TABLE)->where($key)->update([
