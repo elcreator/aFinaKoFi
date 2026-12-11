@@ -10,7 +10,7 @@ use Illuminate\Console\Command;
 /** Hands pending stored events to the event handler; scheduled every minute. */
 class DrainEventsCommand extends Command
 {
-    protected $signature = 'afinakofi:drain {--limit=500 : Most events to process per run}';
+    protected $signature = 'afinakofi:drain {--limit=500 : Most events to attempt per run}';
 
     protected $description = 'Process pending Ko-fi events, e.g. accepted while no handler was installed or after a failure.';
 

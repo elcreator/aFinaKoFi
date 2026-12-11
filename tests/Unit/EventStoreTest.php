@@ -52,6 +52,27 @@ it('drains past a failing row and counts the attempt with a code, not the error 
         ->and(($this->row)('m-2')->status)->toBe('processed');
 });
 
+it('bounds a drain by attempted rows, failing ones included', function () {
+    $handler = kofiPickyHandler(['m-1', 'm-2', 'm-3']);
+
+    expect($this->store->drain($handler, $this->repo, 2))->toBe(0)
+        ->and((int) ($this->row)('m-1')->attempts)->toBe(1)
+        ->and((int) ($this->row)('m-2')->attempts)->toBe(1)
+        ->and((int) ($this->row)('m-3')->attempts)->toBe(0);
+});
+
+it('does not count events of a removed connection toward the drain limit', function () {
+    foreach (['m-4', 'm-5'] as $i => $id) {
+        $this->store->keep($this->connection, KofiEvent::fromPayload(kofiFixture('single-tip', ['message_id' => $id, 'kofi_transaction_id' => 'tx-x' . $i])), 'live');
+    }
+
+    DB::table('afina_kofi_events')->whereIn('message_id', ['m-1', 'm-2'])->update(['connection_id' => '00000000-0000-4000-8000-00000000dead']);
+    $handler = kofiPickyHandler([]);
+
+    expect($this->store->drain($handler, $this->repo, 2))->toBe(2)
+        ->and($handler->done)->toBe(['m-3', 'm-4']);
+});
+
 it('quarantines a row after the configured number of failed attempts', function () {
     $handler = kofiPickyHandler(['m-1']);
 

@@ -77,17 +77,23 @@ final class KofiEventStore
     }
 
     /**
-     * Hands every pending event to the handler, oldest first, e.g. events accepted before a handler
-     * was installed. A failing row is counted and passed over. Returns how many were processed.
+     * Hands pending events to the handler, oldest first, e.g. events accepted before a handler was
+     * installed. At most $limit rows are attempted; a failing row counts and is passed over. Returns
+     * how many were processed.
      */
     public function drain(KofiEventHandler $handler, ConnectionRepository $connections, int $limit = 500): int
     {
+        $attempted = 0;
         $done = 0;
         $last = 0;
+        $found = [];
+        $removed = [];
 
-        // Pages by id, so events of removed connections are passed over instead of filling every batch.
-        while ($done < $limit) {
-            $rows = DB::table(self::TABLE)->where('status', 'pending')->where('id', '>', $last)->orderBy('id')->limit($limit)->get();
+        // Pages by id; events of a removed connection are left out of later pages, so they never fill a batch.
+        while ($attempted < $limit) {
+            $rows = DB::table(self::TABLE)->where('status', 'pending')->where('id', '>', $last)
+                ->when($removed !== [], fn ($q) => $q->whereNotIn('connection_id', array_keys($removed)))
+                ->orderBy('id')->limit($limit - $attempted)->get();
 
             if ($rows->isEmpty()) {
                 break;
@@ -96,19 +102,27 @@ final class KofiEventStore
             foreach ($rows as $row) {
                 $last = $row->id;
 
-                try {
-                    $connection = $connections->get($row->connection_id);
-                } catch (ConnectionException) {
-                    continue; // the connection was removed; its events stay for erasure, not processing
+                if (isset($removed[$row->connection_id])) {
+                    continue;
                 }
+
+                try {
+                    $connection = $found[$row->connection_id] ??= $connections->get($row->connection_id);
+                } catch (ConnectionException) {
+                    $removed[$row->connection_id] = true; // its events stay for erasure, not processing
+                    continue;
+                }
+
+                $attempted++;
 
                 try {
                     $this->handle($row, $connection, $handler);
+                    $done++;
                 } catch (\Throwable) {
-                    continue; // counted on the row; quarantined once it keeps failing
+                    // counted on the row; quarantined once it keeps failing
                 }
 
-                if (++$done >= $limit) {
+                if ($attempted >= $limit) {
                     break 2;
                 }
             }
