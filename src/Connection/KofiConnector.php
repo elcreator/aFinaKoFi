@@ -22,8 +22,11 @@ final class KofiConnector implements ConnectorInterface
      * @param \Closure(): string    $siteUrl     public base URL of the site
      * @param \Closure(): bool|null $intakeReady whether a `kofi` webhook verifier is registered; null means not
      */
-    public function __construct(private ConnectionRepository $connections, private \Closure $siteUrl, private ?\Closure $intakeReady = null)
-    {
+    public function __construct(
+        private ConnectionRepository $connections,
+        private \Closure $siteUrl,
+        private ?\Closure $intakeReady = null,
+    ) {
     }
 
     public static function manifest(): ConnectorManifest

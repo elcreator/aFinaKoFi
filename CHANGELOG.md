@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added: Webhook intake: form `data` payload, verification token check, test sends bound to the test environment, dedup by message id (the id Ko-fi retries under), quarantine of unknown types.
+- Added: Accepted events are kept token-free in `afina_kofi_events` until an event handler processes them (`KofiEventStore::drain()` for the backlog). Quarantined events are kept there too, as `quarantined`.
+- Added: Data subject find, export and erase of the stored events through aFina's `evo.SubjectData`.
+- Added: The verifier hands aFina a token-free copy of the payload (`VerifiedWebhook::$storedBody`), so receipt bodies kept under `webhooks.store_body`, the queued handoff or quarantine never hold the verification token. The copy is the bare JSON object, so aFina's subject search finds and erases a buyer's email in it. Requires `elcreator/afina` ^0.1.27.
 - Changed: README shortened, docs pages added (button, known limits).
 
 ## 0.1.0

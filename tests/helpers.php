@@ -19,7 +19,7 @@ function kofiPath(string $relative = ''): string
     return dirname(__DIR__) . ($relative === '' ? '' : '/' . ltrim($relative, '/'));
 }
 
-/** A fresh container with in-memory SQLite built by aFina's migrations. */
+/** A fresh container with in-memory SQLite built by aFina's and the package's migrations. */
 function kofiBoot(): Container
 {
     $container = new Container();
@@ -40,14 +40,24 @@ function kofiBoot(): Container
 
     KofiTestCore::$config = [];
 
-    $files = glob(AFINAKOFI_AFINA_PATH . '/database/migrations/*.php') ?: [];
-    sort($files);
+    foreach ([AFINAKOFI_AFINA_PATH, kofiPath()] as $root) {
+        $files = glob($root . '/database/migrations/*.php') ?: [];
+        sort($files);
 
-    foreach ($files as $file) {
-        (require $file)->up();
+        foreach ($files as $file) {
+            (require $file)->up();
+        }
     }
 
     return $container;
+}
+
+/** A documented example (`kofi-docs/webhooks-page.txt`) carrying the suite's test token. */
+function kofiFixture(string $name = 'single-tip', array $override = []): array
+{
+    $payload = json_decode((string) file_get_contents(kofiPath('tests/Fixtures/' . $name . '.json')), true);
+
+    return array_replace($payload, $override);
 }
 
 function kofiRepository(): ConnectionRepository

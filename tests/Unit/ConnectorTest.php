@@ -238,7 +238,7 @@ it('normalizes a pasted Ko-fi URL where the page is read and flags an invalid pa
 it('requires a real minimum aFina version', function () {
     $composer = json_decode((string) file_get_contents(kofiPath('composer.json')), true);
 
-    expect($composer['require']['elcreator/afina'])->toBe('^0.1.20');
+    expect($composer['require']['elcreator/afina'])->toBe('^0.1.27');
 });
 
 it('puts the webhook URL into the ready message', function () {
@@ -326,4 +326,16 @@ it('prints the webhook URL with the console command and refuses other providers'
         ->and($text)->toBe($connector->webhookUrl($connection))
         ->and($bad)->toBe(1)
         ->and($missing)->toBe(1);
+});
+
+it('stays healthy while aFina stores webhook bodies, since the stored copy carries no token', function () {
+    $this->app['config']->set('cms.settings.aFina.webhooks', ['handoff' => 'queued', 'store_body' => true]);
+    (new aFinaKoFiServiceProvider($this->app))->register();
+    $repo = kofiRepository();
+    $this->app->instance(\Elcreator\aFina\Connections\ConnectionRepository::class, $repo);
+    $report = $this->app->make(KofiConnector::class)->health(kofiConnection($repo));
+
+    expect($report)->not->toHaveKey('status')
+        ->and($report['checks'])->not->toHaveKey('body_storage')
+        ->and($report['message'])->not->toContain('health_body_stored');
 });
