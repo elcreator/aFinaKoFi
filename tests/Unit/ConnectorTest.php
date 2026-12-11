@@ -83,7 +83,7 @@ it('declares notifications only and no money operations', function () {
 it('merges its config under cms.settings.aFinaKoFi', function () {
     (new aFinaKoFiServiceProvider($this->app))->register();
 
-    expect($this->app['config']->get('cms.settings.aFinaKoFi.enable'))->toBeTrue();
+    expect($this->app['config']->get('cms.settings.aFinaKoFi.enabled'))->toBeTrue();
 });
 
 it('builds the webhook URL from the public id and the page URL from the page name', function () {
@@ -291,7 +291,7 @@ it('reports not ready for a connector built without an intake check', function (
 });
 
 it('does not register the connector when disabled in settings', function () {
-    $this->app['config']->set('cms.settings.aFinaKoFi.enable', false);
+    $this->app['config']->set('cms.settings.aFinaKoFi.enabled', false);
     $this->app->singleton(ConnectorRegistry::class);
 
     (new aFinaKoFiServiceProvider($this->app))->register();

@@ -22,7 +22,7 @@ connection form follows aFina's permissions.
 The file is merged under `cms.settings.aFinaKoFi`. To override a key, return only that key from
 `core/custom/config/cms/settings/aFinaKoFi.php`. Keys without an environment variable can only be set in that file.
 
-The merge is shallow: only the top-level keys (`enable`, `events`, `button`) are merged. If your file returns `events` or
+The merge is shallow: only the top-level keys (`enabled`, `events`, `button`) are merged. If your file returns `events` or
 `button`, that whole group replaces the package default, and the sibling keys you leave out are gone. Return every key of
 the group:
 
@@ -40,7 +40,7 @@ A `button` group without `slug` renders no button, even if `AFINAKOFI_BUTTON_SLU
 
 | Key | Environment variable | Type, default | Meaning | Details |
 | --- | --- | --- | --- | --- |
-| `enable` | `AFINAKOFI_ENABLE` | bool, `true` | Turns the package on. When off, the connector, the payment fact handler and the schedules are not registered. Stored events stay subject to find, export and erase. | [Payment facts](payment-facts.md) |
+| `enabled` | `AFINAKOFI_ENABLED` | bool, `true` | Turns the package on. When off, nothing is registered in the core except the data subject listener: no connector, webhook intake, payment fact handler, schedules, commands or `kofiButton` snippet. Migrations, config and language files stay. Stored events stay subject to find, export and erase. | [Payment facts](payment-facts.md) |
 | `events.max_attempts` | none | int, `5` | Failed handler runs before a stored event is quarantined. Values below 1 count as 1. | [Payment facts](payment-facts.md#drain) |
 | `events.max_backoff_minutes` | none | int, `60` | A failed event is retried after 1, 2, 4... minutes, up to this many. | [Payment facts](payment-facts.md#drain) |
 | `events.scrub_processed_after_days` | none | int, `30` | Days after which a processed event loses the supporter's name, email, message, shipping and Discord ids. Payment fields stay. Values below 1 count as 1. | [Payment facts](payment-facts.md#scrub) |
@@ -77,12 +77,12 @@ Set in the manager when you add or edit a Ko-fi connection in aFina.
 ## Precedence
 
 - Button: a snippet parameter wins over `button.*`. An empty parameter counts as not set.
-- `button.*` and `enable`: an environment variable sets the default in `config/aFinaKoFi.php`; the file under
+- `button.*` and `enabled`: an environment variable sets the default in `config/aFinaKoFi.php`; the file under
   `core/custom/config/cms/settings/` overrides it.
 
 ## Commands
 
-These take no config keys beyond the table above. The scheduled ones are scheduled by the package when `enable` is on.
+These take no config keys beyond the table above. The scheduled ones are scheduled by the package when `enabled` is on.
 
 | Command | Schedule | Option |
 | --- | --- | --- |
@@ -94,7 +94,7 @@ These take no config keys beyond the table above. The scheduled ones are schedul
 
 ## When a change takes effect
 
-- `enable` is read when the package boots. Changing it needs a restart of long-running workers (queue workers, Octane)
+- `enabled` is read when the package boots. Changing it needs a restart of long-running workers (queue workers, Octane)
   and a config cache clear if the config is cached.
 - `events.*` are read on each run of the command. A scheduler worker that stays alive between runs needs a restart after a
   config cache change.
