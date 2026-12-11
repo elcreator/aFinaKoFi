@@ -76,7 +76,7 @@ final class PaymentFactHandler implements KofiEventHandler
         $occurred = $this->occurredAt($data['timestamp'] ?? null);
         $extras = $this->extras($family, $data);
 
-        DB::transaction(function () use ($connection, $event, $environment, $receipt, $money, $occurred, $extras) {
+        $status = DB::transaction(function () use ($connection, $event, $environment, $receipt, $money, $occurred, $extras) {
             $result = $this->facts->record(new FactCandidate(
                 self::CAPTURED, self::PRODUCER, self::PROVIDER, $connection->accountKey(), $environment, $receipt, $money, $occurred,
                 aliases: $event->test ? [] : [self::ALIAS => (string) $event->transactionId],
@@ -103,7 +103,15 @@ final class PaymentFactHandler implements KofiEventHandler
                     recordedAt: max($occurred, Timestamp::format((new \DateTimeImmutable())->setTimestamp($this->now()))),
                 ));
             }
+
+            return $result->status;
         });
+
+        // Thrown after the commit, so the kernel's conflict row stays; the stored event is quarantined
+        // and shows in the connection's health instead of passing as processed.
+        if ($status === CanonicalFactResult::QUARANTINED) {
+            throw new UnprocessableWebhookException('fact_conflict');
+        }
     }
 
     /** Decimal string parsed by the currency's exponent, never through a float. */

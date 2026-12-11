@@ -7,6 +7,7 @@ use Elcreator\aFina\Outbox\OutboxPublisher;
 use Elcreator\aFina\Webhooks\UnprocessableWebhookException;
 use Elcreator\aFinaKoFi\Payments\PaymentFactHandler;
 use Elcreator\aFinaKoFi\Webhooks\KofiEvent;
+use Elcreator\aFinaKoFi\Webhooks\KofiEventStore;
 use Illuminate\Support\Facades\DB;
 
 const KOFI_PAY_TX = '7d1e2f30-4a5b-4c6d-8e9f-0a1b2c3d4e5f';
@@ -83,10 +84,28 @@ it('takes the same transaction under a new message id as the existing fact', fun
 
 it('quarantines a resend of the transaction with another amount without announcing it', function () {
     ($this->feed)(kofiPay());
-    ($this->feed)(kofiPay('single-tip', ['message_id' => 'bbbbbbbb-0000-4000-8000-000000000009', 'amount' => '4.00']));
+    expect(fn () => ($this->feed)(kofiPay('single-tip', ['message_id' => 'bbbbbbbb-0000-4000-8000-000000000009', 'amount' => '4.00'])))
+        ->toThrow(UnprocessableWebhookException::class, 'fact_conflict');
 
     expect(DB::table('afina_facts')->where('quarantine_key', '')->count())->toBe(1)
         ->and(DB::table('afina_facts')->where('quarantine_key', '!=', '')->count())->toBe(1)
+        ->and(($this->events)()->count())->toBe(1);
+});
+
+it('quarantines the stored event of a conflicting resend, so health counts it', function () {
+    $store = new KofiEventStore();
+    $conflict = kofiPay('single-tip', ['message_id' => 'bbbbbbbb-0000-4000-8000-000000000009', 'amount' => '4.00']);
+
+    foreach ([kofiPay(), $conflict] as $event) {
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    expect($store->drain($this->handler, kofiRepository(), 10))->toBe(1);
+
+    $row = DB::table('afina_kofi_events')->where('message_id', $conflict->messageId)->first();
+
+    expect($row->status)->toBe('quarantined')
+        ->and($row->error)->toBe('fact_conflict')
         ->and(($this->events)()->count())->toBe(1);
 });
 
