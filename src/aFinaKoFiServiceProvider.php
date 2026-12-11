@@ -19,6 +19,7 @@ use Elcreator\aFinaKoFi\Webhooks\KofiEventHandler;
 use Elcreator\aFinaKoFi\Webhooks\KofiEventStore;
 use Elcreator\aFinaKoFi\Webhooks\KofiWebhookProcessor;
 use Elcreator\aFinaKoFi\Webhooks\KofiWebhookVerifier;
+use Elcreator\aFinaKoFi\Widget\ButtonRenderer;
 use EvolutionCMS\ServiceProvider;
 
 /** Registers the Ko-fi connector with the aFina kernel. The package depends on the kernel only. */
@@ -88,6 +89,7 @@ class aFinaKoFiServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(dirname(__DIR__) . '/database/migrations');
 
         $this->commands([WebhookUrlCommand::class, DrainEventsCommand::class, ScrubEventsCommand::class]);
+        $this->registerSnippets();
 
         if ($this->app->make('config')->get('cms.settings.' . self::NAME . '.enable', true)) {
             // Payment facts, once every provider has registered; a handler a site bound itself wins.
@@ -101,5 +103,25 @@ class aFinaKoFiServiceProvider extends ServiceProvider
             Schedules::everyMinute($this->app, 'afinakofi:drain');
             Schedules::every($this->app, 'afinakofi:scrub-events', 60);
         }
+    }
+
+    /**
+     * `[[kofiButton]]` or `[[kofiButton? &slug=`name` &text=`Support me` &color=`#00B9FE`]]`.
+     * Needs no aFina connection: it is a link until the visitor clicks it.
+     */
+    protected function registerSnippets(): void
+    {
+        evo()->addSnippet('kofiButton', static function ($params = []): string {
+            $params = is_array($params) ? $params : [];
+            $defaults = (array) config('cms.settings.' . self::NAME . '.button', []);
+
+            foreach (['slug', 'text', 'color'] as $key) {
+                if (!isset($params[$key]) || $params[$key] === '') {
+                    $params[$key] = $defaults[$key] ?? '';
+                }
+            }
+
+            return ButtonRenderer::render($params, (string) __(self::NAME . '::global.button_text'));
+        }, '');
     }
 }

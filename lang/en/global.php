@@ -25,6 +25,8 @@ return [
     'health_https' => 'Secure address',
     'health_https_message' => 'Ko-fi delivers webhooks only to https:// addresses. The site address is not https.',
 
+    'button_text' => 'Support me on Ko-fi',
+
     'error_not_kofi' => 'This is not a Ko-fi connection.',
     'error_settings_invalid' => 'The connection settings are invalid.',
     'error_token_invalid' => 'The verification token is empty, too long or contains spaces.',
