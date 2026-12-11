@@ -87,9 +87,11 @@ final class KofiSubjectData
                 'connection_id' => $row->connection_id, 'environment' => $row->environment,
                 'key_digest' => SubscriberKeys::digest((string) $row->subscriber_key),
             ]);
+
+            $erasedKeys[$row->connection_id][$row->subscriber_key] = true;
         }
 
-        foreach ($rows as $row) {
+        foreach ($this->eventsOf($erasedKeys ?? [], $rows) as $row) {
             $payload = self::minimise(json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR));
 
             $count += DB::table(self::TABLE)->where('id', $row->id)->whereNull('erased_at')->update([
@@ -190,6 +192,51 @@ final class KofiSubjectData
                         ->whereIn('subscriber_key', array_keys($keys))->get());
                 }
             }
+        }
+
+        ksort($found);
+
+        return array_values($found);
+    }
+
+    /**
+     * The subject's events plus the not yet erased events of the erased subscribers: an email left on one
+     * would recompute the same key and reach a later subscription of that person.
+     *
+     * @param array<string, array<string, true>> $erasedKeys subscriber keys by connection id
+     * @param list<object> $rows
+     * @return list<object>
+     */
+    private function eventsOf(array $erasedKeys, array $rows): array
+    {
+        $found = [];
+
+        foreach ($rows as $row) {
+            $found[$row->id] = $row;
+        }
+
+        foreach ($erasedKeys as $connectionId => $keys) {
+            try {
+                $connection = $this->keys?->connection((string) $connectionId);
+            } catch (\Elcreator\aFina\Connections\ConnectionException) {
+                continue;
+            }
+
+            if ($connection === null) {
+                continue;
+            }
+
+            $byEmail = [];
+
+            DB::table(self::TABLE)->where('connection_id', $connectionId)->whereNull('erased_at')->orderBy('id')
+                ->chunkById(500, function ($events) use ($connection, $keys, &$byEmail, &$found): void {
+                    foreach ($events as $event) {
+                        if (($email = self::payloadEmail($event->payload)) !== null
+                            && isset($keys[$byEmail[$email] ??= (string) $this->keys->find($connection, $email)])) {
+                            $found[$event->id] = $event;
+                        }
+                    }
+                });
         }
 
         ksort($found);
