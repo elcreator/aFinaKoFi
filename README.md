@@ -1,6 +1,6 @@
 # aFinaKoFi
 
-aFinaKoFi helps Evolution CMS site owners receive Ko-fi support, membership and shop notifications by registering a Ko-fi connector on the aFina integration kernel with an encrypted verification token and a ready webhook address.
+aFinaKoFi helps Evolution CMS site owners receive Ko-fi support, membership and shop notifications by registering a Ko-fi connector on the [aFina](https://github.com/elcreator/aFina) integration kernel with an encrypted verification token and a ready webhook address.
 
 It needs aFina only: no sCommerce, no Finance layer.
 
