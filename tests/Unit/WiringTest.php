@@ -14,6 +14,7 @@ use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFina\Webhooks\WebhookRequest;
 use Elcreator\aFinaKoFi\aFinaKoFiServiceProvider;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
+use Elcreator\aFinaKoFi\Console\DismissSilenceCommand;
 use Elcreator\aFinaKoFi\Console\DrainEventsCommand;
 use Elcreator\aFinaKoFi\Console\RequeueEventsCommand;
 use Elcreator\aFinaKoFi\Console\ScrubEventsCommand;
@@ -183,6 +184,53 @@ it('scrubs supporter details from processed events after the retention period on
         ->and($payload('new'))->toContain('jo.example@example.com')
         ->and($payload('stuck'))->toContain('jo.example@example.com')
         ->and($payload('bad'))->toContain('jo.example@example.com');
+});
+
+it('keeps the subscriber link of an older counted transaction when the scheduled scrub runs', function () {
+    kofiKeep($this->connection, 'link', 'tx-link');
+    $key = (new Elcreator\aFinaKoFi\Subscriptions\SubscriberKeys($this->repo))->forEmail($this->connection, 'jo.example@example.com');
+    DB::table('kofi_applied_transactions')->insert(['connection_id' => $this->connection->id(), 'environment' => 'live', 'transaction_id' => 'tx-link']);
+    DB::table('kofi_subscriptions')->insert([
+        'connection_id' => $this->connection->id(), 'environment' => 'live', 'subscriber_key' => $key, 'subscription_id' => 'sub-link',
+        'first_payment_at' => 1, 'last_payment_at' => 1, 'period_end' => 2, 'status' => 'active',
+    ]);
+    DB::table('afina_kofi_events')->update(['status' => 'processed', 'received_at' => Carbon::now()->subDays(31)]);
+
+    expect(kofiRun(new ScrubEventsCommand()))->toContain('scrubbed 1 events')
+        ->and(DB::table('kofi_applied_transactions')->value('subscriber_key'))->toBe($key);
+});
+
+it('passes the configured grace days to the silence warning', function (int $grace, bool $warns) {
+    $this->app->instance('translator', new Illuminate\Translation\Translator(new Illuminate\Translation\FileLoader(new Illuminate\Filesystem\Filesystem(), kofiPath('lang')), 'en'));
+    $this->app->make('config')->set('cms.settings.aFinaKoFi.subscriptions.grace_days', $grace);
+    (new aFinaKoFiServiceProvider($this->app))->register();
+    $day = 86400;
+    $key = ['connection_id' => $this->connection->id(), 'environment' => 'live'];
+    DB::table('kofi_activity')->insert($key + ['last_event_at' => time() - 40 * $day]);
+    // Its period ended a day before the last event: active then only through the grace.
+    DB::table('kofi_subscriptions')->insert($key + [
+        'subscriber_key' => str_repeat('a', 64), 'subscription_id' => 'sub-1', 'tier_name' => null, 'status' => 'lapsed',
+        'first_payment_at' => time() - 72 * $day, 'last_payment_at' => time() - 72 * $day, 'period_end' => time() - 41 * $day, 'revision' => 2,
+    ]);
+
+    expect(isset($this->app->make(KofiConnector::class)->health($this->connection)['checks']['silent']))->toBe($warns);
+})->with(['no grace' => [0, false], 'default grace' => [3, true]]);
+
+it('dismisses the silence warning from the console and refuses an unknown connection', function () {
+    $this->app->instance('translator', new Illuminate\Translation\Translator(new Illuminate\Translation\FileLoader(new Illuminate\Filesystem\Filesystem(), kofiPath('lang')), 'en'));
+    (new aFinaKoFiServiceProvider($this->app))->boot();
+    $key = ['connection_id' => $this->connection->id(), 'environment' => 'live'];
+    DB::table('kofi_activity')->insert($key + ['last_event_at' => time() - 40 * 86400]);
+    DB::table('kofi_subscriptions')->insert($key + [
+        'subscriber_key' => str_repeat('a', 64), 'subscription_id' => 'sub-1', 'tier_name' => null, 'status' => 'active',
+        'first_payment_at' => time() - 41 * 86400, 'last_payment_at' => time() - 41 * 86400, 'period_end' => time() - 10 * 86400, 'revision' => 1,
+    ]);
+    $health = new Elcreator\aFinaKoFi\Subscriptions\SubscriptionHealth();
+
+    expect($health->silent($this->connection))->toBeTrue()
+        ->and(kofiRun(new DismissSilenceCommand(), ['connection' => $this->connection->id()]))->toContain('hidden until the next Ko-fi event')
+        ->and($health->silent($this->connection))->toBeFalse()
+        ->and(kofiRun(new DismissSilenceCommand(), ['connection' => 'missing']))->not->toContain('hidden');
 });
 
 it('shows pending and quarantined events in health as advice', function () {

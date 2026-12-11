@@ -24,6 +24,7 @@ final class SubscriptionStateHandler implements KofiEventHandler
     public const TABLE = 'kofi_subscriptions';
     public const ACTIVITY_TABLE = 'kofi_activity';
     public const APPLIED_TABLE = 'kofi_applied_transactions';
+    public const ERASED_TABLE = 'kofi_erased_subscribers';
     public const EVENT_TYPE = 'SupportStatusChanged';
     public const DEFAULT_GRACE_DAYS = 3;
 
@@ -68,15 +69,21 @@ final class SubscriptionStateHandler implements KofiEventHandler
             $email = $event->data['email'] ?? null;
 
             if ($event->family === 'subscription' && ($event->data['is_subscription_payment'] ?? false) === true
-                && is_string($email) && SubscriberKeys::normalise($email) !== ''
-                && $this->firstTime($connection->id(), $environment, $event)) {
-                $this->apply($connection, $environment, $this->keys->forEmail($connection, $email), $event);
+                && is_string($email) && SubscriberKeys::normalise($email) !== '') {
+                $subscriber = $this->keys->forEmail($connection, $email);
+
+                if ($this->firstTime($connection->id(), $environment, $event, $subscriber)) {
+                    $this->apply($connection, $environment, $subscriber, $event);
+                }
             }
         });
     }
 
-    /** A transaction id counts once, whatever message id or email a redelivery carries. Test sends share one id. */
-    private function firstTime(string $connectionId, string $environment, KofiEvent $event): bool
+    /**
+     * A transaction id counts once, whatever message id or email a redelivery carries. Test sends share one id.
+     * The row keeps the subscriber key, so subject requests by transaction id outlive the event scrub.
+     */
+    private function firstTime(string $connectionId, string $environment, KofiEvent $event, string $subscriber): bool
     {
         if ($event->test || $event->transactionId === null) {
             return true;
@@ -84,6 +91,7 @@ final class SubscriptionStateHandler implements KofiEventHandler
 
         return DB::table(self::APPLIED_TABLE)->insertOrIgnore([
             'connection_id' => $connectionId, 'environment' => $environment, 'transaction_id' => $event->transactionId,
+            'subscriber_key' => $subscriber,
         ]) > 0;
     }
 
@@ -99,6 +107,8 @@ final class SubscriptionStateHandler implements KofiEventHandler
 
         if (DB::table(self::ACTIVITY_TABLE)->where($key)->exists()) {
             DB::table(self::ACTIVITY_TABLE)->where($key)->where('last_event_at', '<', $now)->update(['last_event_at' => $now]);
+            // Any event re-arms a dismissed silence warning.
+            DB::table(self::ACTIVITY_TABLE)->where($key)->whereNotNull('silence_dismissed_for')->update(['silence_dismissed_for' => null]);
 
             return;
         }

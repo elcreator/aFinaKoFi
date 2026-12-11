@@ -9,6 +9,7 @@ use Elcreator\aFina\Events\EventPublisher;
 use Elcreator\aFina\Facts\CanonicalFactRegistry;
 use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
+use Elcreator\aFinaKoFi\Console\DismissSilenceCommand;
 use Elcreator\aFinaKoFi\Console\DrainEventsCommand;
 use Elcreator\aFinaKoFi\Console\LapseSubscriptionsCommand;
 use Elcreator\aFinaKoFi\Console\RequeueEventsCommand;
@@ -45,7 +46,11 @@ class aFinaKoFiServiceProvider extends ServiceProvider
             fn (): bool => $this->app->bound(WebhookRegistry::class)
                 && $this->app->make(WebhookRegistry::class)->verifier(KofiConnector::ID) !== null,
             new KofiEventStore(),
-            new SubscriptionHealth((int) config('cms.settings.' . self::NAME . '.subscriptions.silent_days', SubscriptionHealth::DEFAULT_SILENT_DAYS)),
+            new SubscriptionHealth(
+                (int) config('cms.settings.' . self::NAME . '.subscriptions.silent_days', SubscriptionHealth::DEFAULT_SILENT_DAYS),
+                null,
+                (int) config('cms.settings.' . self::NAME . '.subscriptions.grace_days', SubscriptionStateHandler::DEFAULT_GRACE_DAYS),
+            ),
         ));
 
         // Stored events stay subject to erasure even while the package is disabled.
@@ -100,7 +105,7 @@ class aFinaKoFiServiceProvider extends ServiceProvider
             return;
         }
 
-        $this->commands([WebhookUrlCommand::class, DrainEventsCommand::class, ScrubEventsCommand::class, LapseSubscriptionsCommand::class, RequeueEventsCommand::class]);
+        $this->commands([WebhookUrlCommand::class, DrainEventsCommand::class, ScrubEventsCommand::class, LapseSubscriptionsCommand::class, RequeueEventsCommand::class, DismissSilenceCommand::class]);
         $this->registerSnippets();
 
         // Payment facts, once every provider has registered; a handler a site bound itself wins.

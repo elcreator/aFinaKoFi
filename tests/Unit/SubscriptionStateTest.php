@@ -183,9 +183,242 @@ it('warns when active subscriptions see no webhook for the silent period', funct
     expect((new SubscriptionHealth(35, fn () => KOFI_T0 + 400 * KOFI_DAY))->silent(kofiConnection($this->repo, 'live', true, 'active', 'empty-page')))->toBeFalse();
 });
 
+it('finds, exports and erases subscription state by transaction id after the retention scrub', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);
+    $al = kofiPaidAt(KOFI_T0, ['email' => 'al@example.com']);
+    $store = new KofiEventStore(null, $this->keys);
+
+    foreach ([$jo, $joRenewal, $al] as $event) {
+        ($this->pay)($event);
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    DB::table('afina_kofi_events')->update(['status' => 'processed']);
+    expect($store->scrubProcessed(new DateTimeImmutable('+1 day')))->toBe(3)
+        ->and(DB::table('afina_kofi_events')->where('payload', 'like', '%@example.com%')->count())->toBe(0);
+
+    $data = new KofiSubjectData($this->keys);
+    $tx = [$jo->data['kofi_transaction_id']];
+    $exported = $data->export(null, $tx);
+
+    // The scrubbed event itself still matches by transaction id; the subscription only through the link.
+    expect($data->count(null, $tx))->toBe(2)
+        ->and(array_column($exported, 'type'))->toBe(['Subscription', 'subscription_state'])
+        ->and($data->erase(null, $tx, 'admin', 'request'))->toBe(2)
+        ->and($data->count(null, $tx))->toBe(0)
+        ->and($data->count(null, [$joRenewal->data['kofi_transaction_id']]))->toBe(1) // its event row only
+        ->and(DB::table('kofi_applied_transactions')->count())->toBe(3)
+        ->and(DB::table('kofi_applied_transactions')->whereNotNull('subscriber_key')->pluck('transaction_id')->all())->toBe([$al->data['kofi_transaction_id']])
+        ->and($data->count('al@example.com', []))->toBe(1)
+        ->and($data->count(null, [$al->data['kofi_transaction_id']]))->toBe(2);
+
+    ($this->pay)($jo); // the applied row still guards against a replay
+    expect(DB::table('kofi_subscriptions')->count())->toBe(1);
+});
+
+it('fills the subscriber link of a transaction counted before the link existed when its event is scrubbed', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $store = new KofiEventStore(null, $this->keys);
+    ($this->pay)($jo);
+    $store->keep($this->connection, $jo, 'live');
+    DB::table('kofi_applied_transactions')->update(['subscriber_key' => null]);
+    DB::table('afina_kofi_events')->update(['status' => 'processed']);
+
+    $store->scrubProcessed(new DateTimeImmutable('+1 day'));
+    $data = new KofiSubjectData($this->keys);
+    $tx = [$jo->data['kofi_transaction_id']];
+
+    expect(DB::table('kofi_applied_transactions')->value('subscriber_key'))->toBe(($this->row)()->subscriber_key)
+        ->and($data->count(null, $tx))->toBe(2)
+        ->and($data->erase(null, $tx, 'admin', 'request'))->toBe(2)
+        ->and(DB::table('kofi_subscriptions')->count())->toBe(0);
+});
+
+it('never relinks an erased subscriber when the retention scrub reaches their other transactions', function (bool $legacy) {
+    $jo = kofiPaidAt(KOFI_T0);
+    $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);
+    $store = new KofiEventStore(null, $this->keys);
+
+    foreach ([$jo, $joRenewal] as $event) {
+        ($this->pay)($event);
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    if ($legacy) {
+        DB::table('kofi_applied_transactions')->update(['subscriber_key' => null]); // counted before the link existed
+    }
+
+    $data = new KofiSubjectData($this->keys);
+    $renewalTx = [$joRenewal->data['kofi_transaction_id']];
+    $key = ($this->row)()->subscriber_key;
+    expect($data->erase(null, [$jo->data['kofi_transaction_id']], 'admin', 'request'))->toBe(3); // the renewal event too
+
+    DB::table('afina_kofi_events')->update(['status' => 'processed']);
+    $store->scrubProcessed(new DateTimeImmutable('+1 day'));
+
+    expect(DB::table('kofi_applied_transactions')->whereNotNull('subscriber_key')->count())->toBe(0)
+        ->and(DB::table('kofi_erased_subscribers')->count())->toBe(1)
+        ->and(DB::table('kofi_erased_subscribers')->value('key_digest'))->toBe(hash('sha256', $key))->not->toBe($key);
+
+    $this->now = KOFI_T0 + 200 * KOFI_DAY;
+    ($this->pay)(kofiPaidAt($this->now)); // the same email subscribes again later
+
+    expect(DB::table('kofi_subscriptions')->count())->toBe(1)
+        ->and($data->count(null, $renewalTx))->toBe(0); // the renewal event is erased, never tied to the new subscription
+})->with(['linked' => false, 'legacy' => true]);
+
+it('erases the email of the subscriber\'s other events so they never reach a later subscription', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY, ['email' => ' JO.example@example.com']);
+    $al = kofiPaidAt(KOFI_T0, ['email' => 'al@example.com']);
+    $store = new KofiEventStore(null, $this->keys);
+
+    foreach ([$jo, $joRenewal, $al] as $event) {
+        ($this->pay)($event);
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    $data = new KofiSubjectData($this->keys);
+    $renewalTx = [$joRenewal->data['kofi_transaction_id']];
+    expect($data->erase(null, [$jo->data['kofi_transaction_id']], 'admin', 'request', 'er-1'))->toBe(3)
+        ->and(DB::table('afina_kofi_events')->where('payload', 'like', '%jo.example%')->count())->toBe(0)
+        ->and(DB::table('afina_kofi_events')->where('erasure_id', 'er-1')->count())->toBe(2)
+        ->and($data->count('al@example.com', []))->toBe(2);
+
+    $this->now = KOFI_T0 + 200 * KOFI_DAY;
+    ($this->pay)(kofiPaidAt($this->now)); // the same email subscribes again later
+
+    expect(DB::table('kofi_subscriptions')->count())->toBe(2)
+        ->and($data->count(null, $renewalTx))->toBe(0)
+        ->and($data->erase(null, $renewalTx, 'admin', 'request'))->toBe(0)
+        ->and(DB::table('kofi_subscriptions')->count())->toBe(2);
+});
+
+it('counts and exports the subscriber\'s other events that the same erasure scrubs', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);
+    $store = new KofiEventStore(null, $this->keys);
+
+    foreach ([$jo, $joRenewal, kofiPaidAt(KOFI_T0, ['email' => 'al@example.com'])] as $event) {
+        ($this->pay)($event);
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    $data = new KofiSubjectData($this->keys);
+    $tx = [$jo->data['kofi_transaction_id']];
+    $exported = $data->export(null, $tx);
+
+    expect($data->count(null, $tx))->toBe(3)
+        ->and(array_column(array_column($exported, 'payload'), 'kofi_transaction_id'))
+        ->toBe([$jo->data['kofi_transaction_id'], $joRenewal->data['kofi_transaction_id']])
+        ->and($data->erase(null, $tx, 'admin', 'request'))->toBe(3);
+});
+
+it('rolls a failed erasure back so a retry by transaction id still finds the subscription', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);
+    $store = new KofiEventStore(null, $this->keys);
+
+    foreach ([$jo, $joRenewal] as $event) {
+        ($this->pay)($event);
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    $data = new KofiSubjectData($this->keys);
+    $tx = [$jo->data['kofi_transaction_id']];
+    $fail = true;
+    DB::listen(function ($query) use (&$fail) {
+        if ($fail && str_contains($query->sql, 'update') && str_contains($query->sql, 'afina_kofi_events')) {
+            throw new RuntimeException('database went away');
+        }
+    });
+
+    expect(fn () => $data->erase(null, $tx, 'admin', 'request'))->toThrow(RuntimeException::class)
+        ->and(DB::table('kofi_subscriptions')->count())->toBe(1)
+        ->and(DB::table('kofi_erased_subscribers')->count())->toBe(0)
+        ->and(DB::table('kofi_applied_transactions')->whereNotNull('subscriber_key')->count())->toBe(2);
+
+    $fail = false;
+
+    expect($data->erase(null, $tx, 'admin', 'request'))->toBe(3)
+        ->and(DB::table('kofi_subscriptions')->count())->toBe(0)
+        ->and(DB::table('afina_kofi_events')->where('payload', 'like', '%jo.example%')->count())->toBe(0);
+});
+
+it('does not relink a subscriber erased right after the retention scrub looked for the erasure', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);
+    $store = new KofiEventStore(null, $this->keys);
+
+    foreach ([$jo, $joRenewal] as $event) {
+        ($this->pay)($event);
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    DB::table('kofi_applied_transactions')->update(['subscriber_key' => null]); // counted before the link existed
+    DB::table('afina_kofi_events')->where('message_id', $joRenewal->data['message_id'])->update(['status' => 'processed']);
+    $erased = false;
+
+    // The erasure lands right after the scrub's first look at the subscription or the erased digests.
+    DB::listen(function ($query) use (&$erased, $jo) {
+        if (!$erased && (str_contains($query->sql, 'kofi_erased_subscribers') || str_contains($query->sql, 'kofi_subscriptions'))) {
+            $erased = true;
+            (new KofiSubjectData($this->keys))->erase(null, [$jo->data['kofi_transaction_id']], 'admin', 'request');
+        }
+    });
+
+    $store->scrubProcessed(new DateTimeImmutable('+1 day'));
+
+    expect($erased)->toBeTrue()
+        ->and(DB::table('kofi_subscriptions')->count())->toBe(0)
+        ->and(DB::table('kofi_applied_transactions')->whereNotNull('subscriber_key')->count())->toBe(0);
+});
+
+it('leaves an older transaction unlinked when its deliveries carry different emails', function () {
+    $first = kofiPaidAt(KOFI_T0, ['message_id' => 'tx-msg-a', 'kofi_transaction_id' => 'tx-shared']);
+    $second = kofiPaidAt(KOFI_T0, ['message_id' => 'tx-msg-b', 'kofi_transaction_id' => 'tx-shared', 'email' => 'al@example.com']);
+    $store = new KofiEventStore(null, $this->keys);
+    $store->keep($this->connection, $first, 'live');
+    $store->keep($this->connection, $second, 'live');
+    ($this->pay)($second); // the later delivery was the one counted
+    ($this->pay)($first);
+    DB::table('kofi_applied_transactions')->update(['subscriber_key' => null]);
+    DB::table('afina_kofi_events')->update(['status' => 'processed']);
+
+    expect(DB::table('kofi_subscriptions')->count())->toBe(1)
+        ->and($store->scrubProcessed(new DateTimeImmutable('+1 day')))->toBe(2)
+        ->and(DB::table('kofi_applied_transactions')->value('subscriber_key'))->toBeNull();
+});
+
+it('links an older transaction whose deliveries all carry the same email', function () {
+    $jo = kofiPaidAt(KOFI_T0, ['message_id' => 'tx-msg-a', 'kofi_transaction_id' => 'tx-same']);
+    $store = new KofiEventStore(null, $this->keys);
+    $store->keep($this->connection, $jo, 'live');
+    $store->keep($this->connection, kofiPaidAt(KOFI_T0, ['message_id' => 'tx-msg-b', 'kofi_transaction_id' => 'tx-same', 'email' => ' JO.example@example.com']), 'live');
+    ($this->pay)($jo);
+    DB::table('kofi_applied_transactions')->update(['subscriber_key' => null]);
+    DB::table('afina_kofi_events')->update(['status' => 'processed']);
+    $store->scrubProcessed(new DateTimeImmutable('+1 day'));
+
+    expect(DB::table('kofi_applied_transactions')->value('subscriber_key'))->toBe(($this->row)()->subscriber_key);
+});
+
+it('scrubs without a link when the store has no subscriber keys', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    ($this->pay)($jo);
+    (new KofiEventStore())->keep($this->connection, $jo, 'live');
+    DB::table('kofi_applied_transactions')->update(['subscriber_key' => null]);
+    DB::table('afina_kofi_events')->update(['status' => 'processed']);
+
+    expect((new KofiEventStore())->scrubProcessed(new DateTimeImmutable('+1 day')))->toBe(1)
+        ->and(DB::table('kofi_applied_transactions')->value('subscriber_key'))->toBeNull();
+});
+
 it('finds and erases a subscriber by recomputing the key from the email', function () {
-    ($this->pay)(kofiPaidAt(KOFI_T0));
-    ($this->pay)(kofiPaidAt(KOFI_T0, ['email' => 'al@example.com']));
+    ($this->pay)($jo = kofiPaidAt(KOFI_T0));
+    ($this->pay)($al = kofiPaidAt(KOFI_T0, ['email' => 'al@example.com']));
+    $link = fn (KofiEvent $e) => DB::table('kofi_applied_transactions')->where('transaction_id', $e->data['kofi_transaction_id'])->value('subscriber_key');
     $data = new KofiSubjectData($this->keys);
 
     expect($data->count('Jo.Example@example.com', []))->toBe(1)
@@ -193,7 +426,9 @@ it('finds and erases a subscriber by recomputing the key from the email', functi
         ->and($data->erase('jo.example@example.com', [], 'admin', 'request'))->toBe(1)
         ->and(DB::table('kofi_subscriptions')->count())->toBe(1)
         ->and($data->count('jo.example@example.com', []))->toBe(0)
-        ->and($data->count(null, []))->toBe(0);
+        ->and($data->count(null, []))->toBe(0)
+        ->and($link($jo))->toBeNull()
+        ->and($link($al))->toBe(DB::table('kofi_subscriptions')->value('subscriber_key'));
 });
 
 it('finds, exports and erases subscription state for a request that names only a transaction id', function () {
@@ -262,7 +497,75 @@ it('warns about silence with the default settings after the lapse job ran', func
 
     expect(($this->row)()->status)->toBe('lapsed')
         ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now))->silent($this->connection))->toBeTrue()
-        ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => KOFI_T0 + 400 * KOFI_DAY))->silent($this->connection))->toBeFalse();
+        ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => KOFI_T0 + 400 * KOFI_DAY))->silent($this->connection))->toBeTrue();
+});
+
+it('keeps the silence warning through a long outage until any event arrives', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    $this->now = KOFI_T0 + 70 * KOFI_DAY;
+    ($this->handler)()->lapse(($this->row)());
+    $health = fn () => (new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now))->silent($this->connection);
+
+    expect(($this->row)()->status)->toBe('lapsed')->and($health())->toBeTrue();
+
+    ($this->pay)(KofiEvent::fromPayload(kofiFixture('single-tip', ['kofi_transaction_id' => 'tip-after-outage'])));
+
+    expect($health())->toBeFalse();
+
+    $this->now += 36 * KOFI_DAY;
+
+    expect($health())->toBeFalse(); // the subscription lapsed long before the last event: nothing to expect
+});
+
+it('keeps the silence warning for a subscription that was active at the last event only through its grace', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0)); // period ends on day 31, grace until day 34
+    $this->now = KOFI_T0 + 32 * KOFI_DAY;
+    ($this->pay)(KofiEvent::fromPayload(kofiFixture('single-tip', ['kofi_transaction_id' => 'tip-in-grace'])));
+    $this->now = KOFI_T0 + 40 * KOFI_DAY;
+    ($this->handler)()->lapse(($this->row)());
+    $this->now = KOFI_T0 + 70 * KOFI_DAY;
+
+    expect(($this->row)()->status)->toBe('lapsed')
+        ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now, 3))->silent($this->connection))->toBeTrue()
+        ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now, 0))->silent($this->connection))->toBeFalse();
+});
+
+it('hides the silence warning on dismissal until the next event arrives', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    $this->now = KOFI_T0 + 70 * KOFI_DAY;
+    $health = new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now);
+
+    expect($health->silent($this->connection))->toBeTrue();
+
+    $health->dismiss($this->connection);
+
+    expect($health->silent($this->connection))->toBeFalse();
+
+    ($this->pay)(kofiPaidAt($this->now)); // any event re-arms it
+
+    expect(DB::table('kofi_activity')->value('silence_dismissed_for'))->toBeNull()
+        ->and($health->silent($this->connection))->toBeFalse();
+
+    $this->now += 70 * KOFI_DAY;
+
+    expect($health->silent($this->connection))->toBeTrue();
+});
+
+it('dismisses the silence warning of a connection that has no recorded event yet', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    DB::table('kofi_activity')->delete(); // state from before the activity table
+    $health = new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now);
+
+    expect($health->silent($this->connection))->toBeTrue();
+
+    $health->dismiss($this->connection);
+
+    expect($health->silent($this->connection))->toBeFalse();
+
+    ($this->pay)(kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY));
+    $this->now += 70 * KOFI_DAY;
+
+    expect($health->silent($this->connection))->toBeTrue();
 });
 
 it('counts a Ko-fi transaction once even when a replay carries another message id and email', function () {

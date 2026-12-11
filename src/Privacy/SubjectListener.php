@@ -39,7 +39,7 @@ final class SubjectListener
             return null;
         }
 
-        $answer = ['package' => self::PACKAGE, 'locations' => [KofiSubjectData::TABLE], 'found' => $found];
+        $answer = ['package' => self::PACKAGE, 'locations' => KofiSubjectData::LOCATIONS, 'found' => $found];
         // Anything but an explicit false is a dry run: an erase never happens by omission.
         $dryRun = ($payload['dry_run'] ?? true) !== false;
 
