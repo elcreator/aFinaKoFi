@@ -10,11 +10,17 @@ use Elcreator\aFina\Facts\CanonicalFactRegistry;
 use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
 use Elcreator\aFinaKoFi\Console\DrainEventsCommand;
+use Elcreator\aFinaKoFi\Console\LapseSubscriptionsCommand;
+use Elcreator\aFinaKoFi\Console\RequeueEventsCommand;
 use Elcreator\aFinaKoFi\Console\ScrubEventsCommand;
 use Elcreator\aFinaKoFi\Console\WebhookUrlCommand;
 use Elcreator\aFinaKoFi\Payments\PaymentFactHandler;
 use Elcreator\aFinaKoFi\Privacy\KofiSubjectData;
 use Elcreator\aFinaKoFi\Privacy\SubjectListener;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriberKeys;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriptionHealth;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriptionStateHandler;
+use Elcreator\aFinaKoFi\Webhooks\ChainedEventHandler;
 use Elcreator\aFinaKoFi\Webhooks\KofiEventHandler;
 use Elcreator\aFinaKoFi\Webhooks\KofiEventStore;
 use Elcreator\aFinaKoFi\Webhooks\KofiWebhookProcessor;
@@ -39,11 +45,12 @@ class aFinaKoFiServiceProvider extends ServiceProvider
             fn (): bool => $this->app->bound(WebhookRegistry::class)
                 && $this->app->make(WebhookRegistry::class)->verifier(KofiConnector::ID) !== null,
             new KofiEventStore(),
+            new SubscriptionHealth((int) config('cms.settings.' . self::NAME . '.subscriptions.silent_days', SubscriptionHealth::DEFAULT_SILENT_DAYS)),
         ));
 
         // Stored events stay subject to erasure even while the package is disabled.
         if ($this->app->bound('events')) {
-            $this->app->make('events')->listen(SubjectListener::EVENT, new SubjectListener(static fn (): KofiSubjectData => new KofiSubjectData()));
+            $this->app->make('events')->listen(SubjectListener::EVENT, new SubjectListener(fn (): KofiSubjectData => new KofiSubjectData($this->app->bound(ConnectionRepository::class) ? new SubscriberKeys($this->app->make(ConnectionRepository::class)) : null)));
         }
 
         if (!$this->app->make('config')->get('cms.settings.' . self::NAME . '.enable', true)) {
@@ -88,20 +95,25 @@ class aFinaKoFiServiceProvider extends ServiceProvider
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
         $this->loadMigrationsFrom(dirname(__DIR__) . '/database/migrations');
 
-        $this->commands([WebhookUrlCommand::class, DrainEventsCommand::class, ScrubEventsCommand::class]);
+        $this->commands([WebhookUrlCommand::class, DrainEventsCommand::class, ScrubEventsCommand::class, LapseSubscriptionsCommand::class, RequeueEventsCommand::class]);
         $this->registerSnippets();
 
         if ($this->app->make('config')->get('cms.settings.' . self::NAME . '.enable', true)) {
             // Payment facts, once every provider has registered; a handler a site bound itself wins.
             if (!$this->app->bound(KofiEventHandler::class) && $this->app->bound(CanonicalFactRegistry::class) && $this->app->bound(EventPublisher::class)) {
-                $this->app->singleton(KofiEventHandler::class, static fn ($app) => new PaymentFactHandler(
-                    $app->make(CanonicalFactRegistry::class),
-                    $app->make(EventPublisher::class),
-                ));
+                $this->app->singleton(KofiEventHandler::class, static fn ($app) => new ChainedEventHandler([
+                    new PaymentFactHandler($app->make(CanonicalFactRegistry::class), $app->make(EventPublisher::class)),
+                    new SubscriptionStateHandler(
+                        new SubscriberKeys($app->make(ConnectionRepository::class)),
+                        $app->make(EventPublisher::class),
+                        (int) config('cms.settings.' . self::NAME . '.subscriptions.grace_days', SubscriptionStateHandler::DEFAULT_GRACE_DAYS),
+                    ),
+                ]));
             }
 
             Schedules::everyMinute($this->app, 'afinakofi:drain');
             Schedules::every($this->app, 'afinakofi:scrub-events', 60);
+            Schedules::every($this->app, 'afinakofi:lapse-subscriptions', 60);
         }
     }
 

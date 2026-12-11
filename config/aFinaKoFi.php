@@ -12,9 +12,18 @@ return [
     'events' => [
         // Failed handler runs before a stored event is quarantined instead of retried.
         'max_attempts' => 5,
+        // A failed event is retried after 1, 2, 4... minutes, up to this many.
+        'max_backoff_minutes' => 60,
         // Days after which a processed event loses the supporter's name, email, message, shipping
         // and Discord ids; the payment fields stay, so a redelivery is still recognised.
         'scrub_processed_after_days' => 30,
+    ],
+
+    'subscriptions' => [
+        // Days a subscription stays active after its monthly period ended without a new payment.
+        'grace_days' => 3,
+        // Days without any webhook, while subscriptions are active, before health warns.
+        'silent_days' => 35,
     ],
 
     // Page button: the Ko-fi page name, label (empty = default) and colour. Snippet parameters override these.
