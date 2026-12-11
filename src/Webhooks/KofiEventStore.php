@@ -76,7 +76,9 @@ final class KofiEventStore
     {
         $row = DB::table(self::TABLE)->where('connection_id', $connection->id())->where('dedup_key', $dedupKey)->first();
 
-        if ($row !== null && $row->status === 'pending') {
+        // A row waiting out its retry pause is left for drain.
+        if ($row !== null && $row->status === 'pending'
+            && ($row->next_attempt_at === null || Carbon::parse($row->next_attempt_at)->lte(Carbon::now()))) {
             $this->handle($row, $connection, $handler);
         }
     }

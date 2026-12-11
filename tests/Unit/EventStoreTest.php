@@ -196,3 +196,19 @@ it('does not requeue erased, scrubbed or test events, and reports them', functio
     expect($this->store->requeue([], null, true))->toBe(['requeued' => 0, 'skipped_erased' => 2, 'skipped_test' => 1])
         ->and(($this->row)('m-1')->status)->toBe('quarantined');
 });
+
+it('leaves a row waiting out its pause alone on a redelivery', function () {
+    $dedup = ($this->row)('m-1')->dedup_key;
+    expect(fn () => $this->store->process($this->connection, $dedup, kofiPickyHandler(['m-1'])))->toThrow(RuntimeException::class);
+
+    $handler = kofiPickyHandler([]);
+    $this->store->process($this->connection, $dedup, $handler);
+
+    expect($handler->done)->toBe([])
+        ->and((int) ($this->row)('m-1')->attempts)->toBe(1);
+
+    DB::table('afina_kofi_events')->where('message_id', 'm-1')->update(['next_attempt_at' => Carbon\Carbon::now()->subSecond()]);
+    $this->store->process($this->connection, $dedup, $handler);
+
+    expect($handler->done)->toBe(['m-1']);
+});
