@@ -1,0 +1,177 @@
+<?php
+
+use Carbon\Carbon;
+use Elcreator\aFina\Connections\ConnectionRepository;
+use Elcreator\aFina\Events\EventPublisher;
+use Elcreator\aFina\Events\SubscriptionRegistry;
+use Elcreator\aFina\Facts\CanonicalFactRegistry;
+use Elcreator\aFina\Facts\DatabaseFactRegistry;
+use Elcreator\aFina\Outbox\OutboxPublisher;
+use Elcreator\aFina\Webhooks\ConnectorWebhookIntake;
+use Elcreator\aFina\Webhooks\SynchronousWebhookHandoff;
+use Elcreator\aFina\Webhooks\WebhookReceipts;
+use Elcreator\aFina\Webhooks\WebhookRegistry;
+use Elcreator\aFina\Webhooks\WebhookRequest;
+use Elcreator\aFinaKoFi\aFinaKoFiServiceProvider;
+use Elcreator\aFinaKoFi\Connection\KofiConnector;
+use Elcreator\aFinaKoFi\Console\DrainEventsCommand;
+use Elcreator\aFinaKoFi\Console\ScrubEventsCommand;
+use Elcreator\aFinaKoFi\Payments\PaymentFactHandler;
+use Elcreator\aFinaKoFi\Webhooks\KofiEvent;
+use Elcreator\aFinaKoFi\Webhooks\KofiEventHandler;
+use Elcreator\aFinaKoFi\Webhooks\KofiEventStore;
+use Illuminate\Console\Command;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\DB;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
+
+function kofiRun(Command $command, array $input = []): string
+{
+    // The test container is no Application, so the command is driven like Command::run() would.
+    $app = Illuminate\Container\Container::getInstance();
+    $command->setLaravel($app);
+    $in = new ArrayInput($input, $command->getDefinition());
+    $output = new BufferedOutput();
+    $command->setInput($in);
+    $command->setOutput(new Illuminate\Console\OutputStyle($in, $output));
+    $app->call([$command, 'handle']);
+
+    return $output->fetch();
+}
+
+function kofiKeep(Elcreator\aFina\Connections\Connection $connection, string $messageId, string $tx): void
+{
+    (new KofiEventStore())->keep($connection, KofiEvent::fromPayload(kofiFixture('shop-order', ['message_id' => $messageId, 'kofi_transaction_id' => $tx])), 'live');
+}
+
+beforeEach(function () {
+    $this->app = kofiBoot();
+    $this->repo = kofiRepository();
+    $this->app->instance(ConnectionRepository::class, $this->repo);
+    $this->app->singleton(CanonicalFactRegistry::class, DatabaseFactRegistry::class);
+    $this->app->singleton(EventPublisher::class, fn () => new OutboxPublisher(new SubscriptionRegistry(), 'eu'));
+    $this->connection = kofiConnection($this->repo);
+});
+
+it('installs the payment fact handler at boot, and a site handler bound first wins', function () {
+    $provider = new aFinaKoFiServiceProvider($this->app);
+    $provider->register();
+    $provider->boot();
+
+    expect($this->app->make(KofiEventHandler::class))->toBeInstanceOf(PaymentFactHandler::class);
+
+    $own = new class implements KofiEventHandler {
+        public function handle(Elcreator\aFina\Connections\Connection $connection, KofiEvent $event, string $environment): void
+        {
+        }
+    };
+    $app = kofiBoot();
+    $app->instance(KofiEventHandler::class, $own);
+    $app->singleton(CanonicalFactRegistry::class, DatabaseFactRegistry::class);
+    $app->singleton(EventPublisher::class, fn () => new OutboxPublisher(new SubscriptionRegistry(), 'eu'));
+    $provider = new aFinaKoFiServiceProvider($app);
+    $provider->register();
+    $provider->boot();
+
+    expect($app->make(KofiEventHandler::class))->toBe($own);
+});
+
+it('installs no handler without the kernel fact registry and publisher', function () {
+    $app = kofiBoot();
+    $provider = new aFinaKoFiServiceProvider($app);
+    $provider->register();
+    $provider->boot();
+
+    expect($app->bound(KofiEventHandler::class))->toBeFalse();
+});
+
+it('installs no handler while the package is disabled', function () {
+    $this->app->make('config')->set('cms.settings.aFinaKoFi.enable', false);
+    $provider = new aFinaKoFiServiceProvider($this->app);
+    $provider->register();
+    $provider->boot();
+
+    expect($this->app->bound(KofiEventHandler::class))->toBeFalse();
+});
+
+it('turns an accepted delivery into a fact through the registered intake', function () {
+    $provider = new aFinaKoFiServiceProvider($this->app);
+    $provider->register();
+    $provider->boot();
+    $registry = $this->app->make(WebhookRegistry::class);
+    $receipts = new WebhookReceipts();
+    $intake = new ConnectorWebhookIntake($this->repo, $registry, $receipts, new SynchronousWebhookHandoff($registry, $receipts));
+    $payload = kofiFixture('single-tip', ['kofi_transaction_id' => 'e2e-1']);
+
+    $status = $intake->handle($this->connection->publicId(), new WebhookRequest(http_build_query(['data' => json_encode($payload)]), ['content-type' => 'application/x-www-form-urlencoded']))->status;
+
+    expect($status)->toBe(200)
+        ->and(DB::table('afina_facts')->value('receipt_id'))->toBe('donation:e2e-1:captured')
+        ->and(DB::table('afina_kofi_events')->value('status'))->toBe('processed');
+});
+
+it('drains the backlog from the command and schedules it with the scrub', function () {
+    kofiKeep($this->connection, 'd-1', 'tx-d1');
+    kofiKeep($this->connection, 'd-2', 'tx-d2');
+    // The scheduler's overlap guard needs a cache store.
+    $this->app->instance(Illuminate\Contracts\Cache\Factory::class, new class implements Illuminate\Contracts\Cache\Factory {
+        public function store($name = null)
+        {
+            return new Illuminate\Cache\Repository(new Illuminate\Cache\ArrayStore());
+        }
+    });
+    $provider = new aFinaKoFiServiceProvider($this->app);
+    $provider->register();
+    $provider->boot();
+
+    expect(kofiRun(new DrainEventsCommand()))->toContain('processed 2 events')
+        ->and(DB::table('afina_facts')->count())->toBe(2)
+        ->and(array_map(fn ($e) => $e->description, $this->app->make(Schedule::class)->events()))
+        ->toContain('afinakofi:drain', 'afinakofi:scrub-events');
+});
+
+it('drains nothing without a handler', function () {
+    kofiKeep($this->connection, 'd-1', 'tx-d1');
+
+    expect(kofiRun(new DrainEventsCommand()))->toContain('no event handler')
+        ->and(DB::table('afina_kofi_events')->value('status'))->toBe('pending');
+});
+
+it('scrubs supporter details from processed events after the retention period only', function () {
+    kofiKeep($this->connection, 'old', 'tx-old');
+    kofiKeep($this->connection, 'new', 'tx-new');
+    kofiKeep($this->connection, 'stuck', 'tx-stuck');
+    kofiKeep($this->connection, 'bad', 'tx-bad');
+    DB::table('afina_kofi_events')->whereIn('message_id', ['old', 'new'])->update(['status' => 'processed']);
+    DB::table('afina_kofi_events')->where('message_id', 'bad')->update(['status' => 'quarantined']);
+    DB::table('afina_kofi_events')->where('message_id', '!=', 'new')->update(['received_at' => Carbon::now()->subDays(31)]);
+    $this->app->make('config')->set('cms.settings.aFinaKoFi.events.scrub_processed_after_days', 30);
+
+    expect(kofiRun(new ScrubEventsCommand()))->toContain('scrubbed 1 events');
+
+    $payload = fn (string $id) => DB::table('afina_kofi_events')->where('message_id', $id)->value('payload');
+    $old = json_decode($payload('old'), true);
+
+    expect($payload('old'))->not->toContain('jo.example@example.com')->not->toContain('Jo Example')->not->toContain('Mail Room')->not->toContain('Jo#4105')
+        ->and($old['amount'])->toBe('27.95')
+        ->and($old['shop_items'][0]['direct_link_code'])->toBe('1a2b3c4d5e')
+        ->and(DB::table('afina_kofi_events')->where('message_id', 'old')->value('scrubbed_at'))->not->toBeNull()
+        ->and($payload('new'))->toContain('jo.example@example.com')
+        ->and($payload('stuck'))->toContain('jo.example@example.com')
+        ->and($payload('bad'))->toContain('jo.example@example.com');
+});
+
+it('shows pending and quarantined events in health as advice', function () {
+    kofiKeep($this->connection, 'h-1', 'tx-h1');
+    kofiKeep($this->connection, 'h-2', 'tx-h2');
+    DB::table('afina_kofi_events')->where('message_id', 'h-2')->update(['status' => 'quarantined']);
+    $connector = new KofiConnector($this->repo, static fn () => 'https://shop.example', static fn () => true, new KofiEventStore());
+
+    $report = $connector->health($this->connection);
+
+    expect($report['ok'])->toBeTrue()
+        ->and($report['checks']['events'])->toBe('warning')
+        ->and($report['checks']['events_pending'])->toBe(1)
+        ->and($report['checks']['events_quarantined'])->toBe(1);
+});

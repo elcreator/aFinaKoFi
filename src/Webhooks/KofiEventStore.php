@@ -7,6 +7,7 @@ use Elcreator\aFina\Connections\Connection;
 use Elcreator\aFina\Connections\ConnectionException;
 use Elcreator\aFina\Connections\ConnectionRepository;
 use Elcreator\aFina\Webhooks\UnprocessableWebhookException;
+use Elcreator\aFinaKoFi\Privacy\KofiSubjectData;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 
@@ -140,5 +141,36 @@ final class KofiEventStore
             'attempts' => DB::raw('attempts + 1'), 'error' => $error,
             'status' => $quarantine ? 'quarantined' : 'pending', 'updated_at' => Carbon::now(),
         ]);
+    }
+
+    /**
+     * Retention: minimises the payload of processed rows received before $before, keeping the row,
+     * so it still deduplicates a redelivery. Quarantined and pending rows keep their only copy.
+     * Returns how many rows were scrubbed in this batch.
+     */
+    public function scrubProcessed(\DateTimeInterface $before, int $limit = 500): int
+    {
+        $rows = DB::table(self::TABLE)->where('status', 'processed')->whereNull('scrubbed_at')->whereNull('erased_at')
+            ->where('received_at', '<', $before)->orderBy('id')->limit(max(1, $limit))->get();
+        $now = Carbon::now();
+        $count = 0;
+
+        foreach ($rows as $row) {
+            $count += DB::table(self::TABLE)->where('id', $row->id)->whereNull('scrubbed_at')->update([
+                'payload' => self::encode(KofiSubjectData::minimise(json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR))),
+                'scrubbed_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+
+        return $count;
+    }
+
+    /** @return array{pending: int, quarantined: int} */
+    public function counts(string $connectionId): array
+    {
+        $counts = DB::table(self::TABLE)->where('connection_id', $connectionId)->whereIn('status', ['pending', 'quarantined'])
+            ->groupBy('status')->selectRaw('status, count(*) as n')->pluck('n', 'status');
+
+        return ['pending' => (int) ($counts['pending'] ?? 0), 'quarantined' => (int) ($counts['quarantined'] ?? 0)];
     }
 }
