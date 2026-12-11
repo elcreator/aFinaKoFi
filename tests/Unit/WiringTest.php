@@ -15,6 +15,7 @@ use Elcreator\aFina\Webhooks\WebhookRequest;
 use Elcreator\aFinaKoFi\aFinaKoFiServiceProvider;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
 use Elcreator\aFinaKoFi\Console\DrainEventsCommand;
+use Elcreator\aFinaKoFi\Console\RequeueEventsCommand;
 use Elcreator\aFinaKoFi\Console\ScrubEventsCommand;
 use Elcreator\aFinaKoFi\Payments\PaymentFactHandler;
 use Elcreator\aFinaKoFi\Webhooks\KofiEvent;
@@ -200,4 +201,15 @@ it('shows pending and quarantined events in health as advice', function () {
         ->and($report['checks']['events_quarantined'])->toBe(1)
         ->and($report['message'])->toContain('1 Ko-fi event(s) could not be processed')
         ->and($report['message'])->toContain('1 Ko-fi event(s) are waiting');
+});
+
+it('requeue command refuses to run without a filter and requeues with one', function () {
+    kofiKeep($this->connection, 'rq-1', 'tx-rq1');
+    DB::table('afina_kofi_events')->where('message_id', 'rq-1')->update(['status' => 'quarantined']);
+
+    expect(kofiRun(new RequeueEventsCommand()))->toContain('give --id')
+        ->and(DB::table('afina_kofi_events')->where('message_id', 'rq-1')->value('status'))->toBe('quarantined')
+        ->and(kofiRun(new RequeueEventsCommand(), ['--all-quarantined' => true, '--dry-run' => true]))->toContain('would requeue 1 events')
+        ->and(kofiRun(new RequeueEventsCommand(), ['--all-quarantined' => true]))->toContain('requeued 1 events')
+        ->and(DB::table('afina_kofi_events')->where('message_id', 'rq-1')->value('status'))->toBe('pending');
 });

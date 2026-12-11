@@ -10,6 +10,7 @@
 - Added: `afinakofi:drain` (every minute) for the pending backlog; failing events are counted and quarantined after `events.max_attempts`; health shows pending and quarantined counts.
 - Added: `afinakofi:scrub-events` (hourly) minimises processed events after `events.scrub_processed_after_days`.
 - Added: Subscription state from payments (Ko-fi reports no cancellation): a subscriber is active until the last payment plus one month plus `subscriptions.grace_days`, lapsed after, active again on a later payment; announced as `SupportStatusChanged`. The subscriber is an HMAC of the email under a per-connection secret kept with the connection's encrypted credentials, so no email is stored; erasure recomputes the key from the subject's email. `afinakofi:lapse-subscriptions` runs hourly; health warns when active subscriptions see no webhook for `subscriptions.silent_days`.
+- Added: A failed event waits 1, 2, 4... minutes (up to `events.max_backoff_minutes`, 60) before the drain retries it (`afina_kofi_events.next_attempt_at`); health counts events waiting for a retry separately. `afinakofi:requeue` returns quarantined events to pending (`--id`, `--connection`, `--all-quarantined`, `--dry-run`; refuses to run without a filter); erased, scrubbed and test events are not returned and are reported.
 - Changed: README shortened, docs pages added (button, known limits).
 
 ## 0.1.0

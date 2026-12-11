@@ -146,7 +146,7 @@ final class KofiConnector implements ConnectorInterface
             $counts = $this->events->counts($connection->id());
 
             // Shown in the message too: the connections page shows only the message.
-            foreach (['quarantined', 'pending'] as $state) {
+            foreach (['quarantined', 'retrying', 'pending'] as $state) {
                 if ($counts[$state] > 0) {
                     $notes .= ' ' . self::translate('aFinaKoFi::global.health_events_' . $state, ['count' => $counts[$state]]);
                 }
@@ -154,6 +154,7 @@ final class KofiConnector implements ConnectorInterface
 
             $checks['events'] = $counts['quarantined'] > 0 ? 'warning' : 'ok';
             $checks['events_pending'] = $counts['pending'];
+            $checks['events_retrying'] = $counts['retrying'];
             $checks['events_quarantined'] = $counts['quarantined'];
         }
 

@@ -78,6 +78,7 @@ it('quarantines a row after the configured number of failed attempts', function 
 
     foreach ([1, 2, 3, 4] as $_) {
         $this->store->drain($handler, $this->repo);
+        DB::table('afina_kofi_events')->update(['next_attempt_at' => null]);
     }
 
     expect(($this->row)('m-1')->status)->toBe('quarantined')
@@ -110,4 +111,88 @@ it('records why an incomplete delivery was quarantined', function () {
     $this->store->quarantine($this->connection, KofiEvent::fromPayload(kofiFixture('single-tip', ['type' => 'Refund'])), 'live');
 
     expect(DB::table('afina_kofi_events')->where('status', 'quarantined')->value('error'))->toBe('unknown_type');
+});
+
+it('pauses a failed row 1, 2, 4 minutes and caps the pause', function () {
+    $this->app->make('config')->set('cms.settings.aFinaKoFi.events.max_backoff_minutes', 3);
+    $store = new KofiEventStore(10);
+    $handler = kofiPickyHandler(['m-1']);
+    $minutes = [];
+
+    foreach ([1, 2, 3, 4] as $_) {
+        $store->drain($handler, $this->repo);
+        $minutes[] = (int) round(Carbon\Carbon::parse(($this->row)('m-1')->next_attempt_at)->diffInSeconds(Carbon\Carbon::now(), true) / 60);
+        DB::table('afina_kofi_events')->update(['next_attempt_at' => Carbon\Carbon::now()->subSecond()]);
+    }
+
+    expect($minutes)->toBe([1, 2, 3, 3]);
+});
+
+it('skips rows that are not due and attempts them once due', function () {
+    $handler = kofiPickyHandler(['m-1']);
+    $this->store->drain($handler, $this->repo);
+    $handler->done = [];
+
+    expect($this->store->drain($handler, $this->repo))->toBe(0)
+        ->and((int) ($this->row)('m-1')->attempts)->toBe(1);
+
+    DB::table('afina_kofi_events')->where('message_id', 'm-1')->update(['next_attempt_at' => Carbon\Carbon::now()->subMinute()]);
+    $this->store->drain($handler, $this->repo);
+
+    expect((int) ($this->row)('m-1')->attempts)->toBe(2);
+});
+
+it('still bounds the drain by attempts when other rows wait for their pause', function () {
+    DB::table('afina_kofi_events')->where('message_id', 'm-1')->update(['next_attempt_at' => Carbon\Carbon::now()->addHour()]);
+    $handler = kofiPickyHandler(['m-2', 'm-3']);
+
+    expect($this->store->drain($handler, $this->repo, 1))->toBe(0)
+        ->and((int) ($this->row)('m-2')->attempts)->toBe(1)
+        ->and((int) ($this->row)('m-3')->attempts)->toBe(0);
+});
+
+it('counts rows waiting for a retry apart from due ones', function () {
+    $this->store->drain(kofiPickyHandler(['m-1']), $this->repo);
+
+    expect($this->store->counts($this->connection->id()))->toBe(['pending' => 0, 'retrying' => 1, 'quarantined' => 0]);
+});
+
+it('refuses to requeue without a filter', function () {
+    expect(fn () => $this->store->requeue([], null, false))->toThrow(InvalidArgumentException::class);
+});
+
+it('requeues quarantined rows by id, connection or all, resetting attempts', function () {
+    $quarantine = fn (string $id) => DB::table('afina_kofi_events')->where('message_id', $id)
+        ->update(['status' => 'quarantined', 'attempts' => 3, 'error' => 'handler_failed', 'next_attempt_at' => null]);
+    $quarantine('m-1');
+    $quarantine('m-2');
+
+    expect($this->store->requeue([($this->row)('m-1')->id], null, false)['requeued'])->toBe(1)
+        ->and(($this->row)('m-1')->status)->toBe('pending')
+        ->and((int) ($this->row)('m-1')->attempts)->toBe(0)
+        ->and(($this->row)('m-1')->error)->toBeNull()
+        ->and(($this->row)('m-2')->status)->toBe('quarantined')
+        ->and($this->store->requeue([], '00000000-0000-4000-8000-00000000dead', false)['requeued'])->toBe(0)
+        ->and($this->store->requeue([], $this->connection->id(), false)['requeued'])->toBe(1)
+        ->and(($this->row)('m-2')->status)->toBe('pending');
+
+    $quarantine('m-3');
+
+    expect($this->store->requeue([], null, true)['requeued'])->toBe(1);
+});
+
+it('changes nothing on a requeue dry run', function () {
+    DB::table('afina_kofi_events')->where('message_id', 'm-1')->update(['status' => 'quarantined']);
+
+    expect($this->store->requeue([], null, true, true)['requeued'])->toBe(1)
+        ->and(($this->row)('m-1')->status)->toBe('quarantined');
+});
+
+it('does not requeue erased, scrubbed or test events, and reports them', function () {
+    DB::table('afina_kofi_events')->where('message_id', 'm-1')->update(['status' => 'quarantined', 'erased_at' => Carbon\Carbon::now()]);
+    DB::table('afina_kofi_events')->where('message_id', 'm-2')->update(['status' => 'quarantined', 'scrubbed_at' => Carbon\Carbon::now()]);
+    DB::table('afina_kofi_events')->where('message_id', 'm-3')->update(['status' => 'quarantined', 'environment' => 'test']);
+
+    expect($this->store->requeue([], null, true))->toBe(['requeued' => 0, 'skipped_erased' => 2, 'skipped_test' => 1])
+        ->and(($this->row)('m-1')->status)->toBe('quarantined');
 });
