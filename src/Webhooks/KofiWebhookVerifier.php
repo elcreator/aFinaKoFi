@@ -40,8 +40,9 @@ final class KofiWebhookVerifier implements ConnectorWebhookVerifierInterface
             default => 'live',
         };
 
-        // The kernel stores and processes this copy, so the token never reaches a receipt body.
-        $storedBody = http_build_query(['data' => json_encode($event->data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION)]);
+        // The kernel stores and processes this copy, so the token never reaches a receipt body. Bare JSON
+        // (not form-encoded) keeps an email as `"a@b"`, which the kernel's subject search matches.
+        $storedBody = json_encode($event->data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
 
         return new VerifiedWebhook($environment, $event->type, $event->dedupKey, null, $event->dedupKey !== null, $storedBody);
     }

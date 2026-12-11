@@ -1,6 +1,8 @@
 <?php
 
 use Elcreator\aFina\Connections\Connection;
+use Elcreator\aFina\Privacy\SubjectData;
+use Elcreator\aFina\Privacy\SubjectSelector;
 use Elcreator\aFina\Webhooks\ConnectorWebhookIntake;
 use Elcreator\aFina\Webhooks\SynchronousWebhookHandoff;
 use Elcreator\aFina\Webhooks\WebhookReceipts;
@@ -237,7 +239,7 @@ it('hands the kernel a token-free body to store, which the processor still reads
 
     expect($verified->storedBody)->not->toBeNull()
         ->and($verified->storedBody)->not->toContain(KOFI_TEST_TOKEN)
-        ->and(KofiEvent::decode((string) $verified->storedBody))->toBe(KofiEvent::parse($request->rawBody)->data);
+        ->and(KofiEvent::decodeStored((string) $verified->storedBody))->toBe(KofiEvent::parse($request->rawBody)->data);
 
     $receipt = (new WebhookReceipts())->record($this->connection->id(), 'kofi', $verified, $request->rawBody, true);
     $row = DB::table('afina_webhook_receipts')->where('id', $receipt['id'])->first();
@@ -248,6 +250,32 @@ it('hands the kernel a token-free body to store, which the processor still reads
     (new KofiWebhookProcessor())->process($this->connection, $verified, (string) $row->body);
 
     expect(DB::table('afina_kofi_events')->value('kofi_transaction_id'))->toBe(KOFI_LIVE_TX);
+});
+
+it('stores a receipt body that the kernel\'s subject search finds and erases by plain email', function () {
+    $request = kofiRequest(kofiLive('shop-order'));
+    $verified = (new KofiWebhookVerifier($this->repo))->verify($request, $this->connection);
+    $receipt = (new WebhookReceipts())->record($this->connection->id(), 'kofi', $verified, $request->rawBody, true);
+    $email = KofiEvent::parse($request->rawBody)->data['email'];
+
+    expect($verified->storedBody)->toContain(json_encode($email));
+
+    $subject = new SubjectSelector([], [$email]);
+    expect(array_column((new SubjectData())->find($subject)['rows']['webhook_receipts'], 'id'))->toBe([$receipt['id']]);
+
+    (new SubjectData())->erase($subject, 'admin', 'request');
+
+    expect(DB::table('afina_webhook_receipts')->where('id', $receipt['id'])->value('body'))->toBeNull();
+});
+
+it('still reads a form-encoded stored body and never form-parses a JSON one', function () {
+    $legacy = http_build_query(['data' => json_encode(kofiLive())]);
+    $forged = http_build_query(['data' => json_encode(kofiLive(override: ['amount' => '999.00']))]);
+    $json = json_encode(kofiLive(override: ['message' => 'hi&' . $forged]));
+
+    expect(KofiEvent::decodeStored($legacy)['amount'])->toBe('3.00')
+        ->and(KofiEvent::decodeStored($json)['amount'])->toBe('3.00')
+        ->and(KofiEvent::decodeStored($json)['message'])->toBe('hi&' . $forged);
 });
 
 it('never stores the token in a receipt body while body storage is on, also for a failed or quarantined delivery', function () {

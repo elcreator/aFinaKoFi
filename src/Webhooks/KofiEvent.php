@@ -37,13 +37,29 @@ final readonly class KofiEvent
     ) {
     }
 
-    /** The decoded `data` JSON object, or null when the body has none. */
+    /** The decoded `data` JSON object of a Ko-fi delivery (form-encoded), or null when the body has none. */
     public static function decode(string $rawBody): ?array
     {
         parse_str($rawBody, $form);
-        $json = is_string($form['data'] ?? null) ? json_decode($form['data'], true) : null;
 
-        return is_array($json) && !array_is_list($json) ? $json : null;
+        return self::object(is_string($form['data'] ?? null) ? $form['data'] : '');
+    }
+
+    /**
+     * The payload of a stored receipt body: the bare JSON object the verifier keeps, so subject search
+     * matches plain emails in it, or a form-encoded body stored before that.
+     */
+    public static function decodeStored(string $body): ?array
+    {
+        // A JSON body is never form-parsed: a `&data=` inside a buyer's message must not replace the payload.
+        return str_starts_with($body, '{') ? self::object($body) : self::decode($body);
+    }
+
+    private static function object(string $json): ?array
+    {
+        $decoded = json_decode($json, true);
+
+        return is_array($decoded) && !array_is_list($decoded) ? $decoded : null;
     }
 
     /** @param array<string, mixed> $payload */
@@ -71,9 +87,10 @@ final readonly class KofiEvent
         return new self($type, self::TYPES[$type] ?? null, $messageId, $transactionId, $test, $payload, $key, $problem);
     }
 
-    public static function parse(string $rawBody): ?self
+    /** Parses a stored receipt body, see decodeStored(). */
+    public static function parse(string $body): ?self
     {
-        $payload = self::decode($rawBody);
+        $payload = self::decodeStored($body);
 
         return $payload === null ? null : self::fromPayload($payload);
     }
