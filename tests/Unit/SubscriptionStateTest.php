@@ -235,6 +235,38 @@ it('fills the subscriber link of a transaction counted before the link existed w
         ->and(DB::table('kofi_subscriptions')->count())->toBe(0);
 });
 
+it('never relinks an erased subscriber when the retention scrub reaches their other transactions', function (bool $legacy) {
+    $jo = kofiPaidAt(KOFI_T0);
+    $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);
+    $store = new KofiEventStore(null, $this->keys);
+
+    foreach ([$jo, $joRenewal] as $event) {
+        ($this->pay)($event);
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    if ($legacy) {
+        DB::table('kofi_applied_transactions')->update(['subscriber_key' => null]); // counted before the link existed
+    }
+
+    $data = new KofiSubjectData($this->keys);
+    $renewalTx = [$joRenewal->data['kofi_transaction_id']];
+    expect($data->erase(null, [$jo->data['kofi_transaction_id']], 'admin', 'request'))->toBe(2);
+
+    DB::table('afina_kofi_events')->update(['status' => 'processed']);
+    $store->scrubProcessed(new DateTimeImmutable('+1 day'));
+
+    expect(DB::table('kofi_applied_transactions')->whereNotNull('subscriber_key')->count())->toBe(0)
+        ->and(DB::table('kofi_erased_subscribers')->count())->toBe(1)
+        ->and(DB::table('kofi_erased_subscribers')->value('key_digest'))->not->toBe(hash_hmac('sha256', 'jo.example@example.com', ''));
+
+    $this->now = KOFI_T0 + 200 * KOFI_DAY;
+    ($this->pay)(kofiPaidAt($this->now)); // the same email subscribes again later
+
+    expect(DB::table('kofi_subscriptions')->count())->toBe(1)
+        ->and($data->count(null, $renewalTx))->toBe(1); // the scrubbed renewal event only, never the new subscription
+})->with(['linked' => false, 'legacy' => true]);
+
 it('scrubs without a link when the store has no subscriber keys', function () {
     $jo = kofiPaidAt(KOFI_T0);
     ($this->pay)($jo);

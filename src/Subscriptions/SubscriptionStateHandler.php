@@ -24,6 +24,7 @@ final class SubscriptionStateHandler implements KofiEventHandler
     public const TABLE = 'kofi_subscriptions';
     public const ACTIVITY_TABLE = 'kofi_activity';
     public const APPLIED_TABLE = 'kofi_applied_transactions';
+    public const ERASED_TABLE = 'kofi_erased_subscribers';
     public const EVENT_TYPE = 'SupportStatusChanged';
     public const DEFAULT_GRACE_DAYS = 3;
 

@@ -45,6 +45,12 @@ final class SubscriberKeys
         return strtolower(trim($email));
     }
 
+    /** What an erasure keeps of a subscriber key: a digest that cannot be joined to a stored key. */
+    public static function digest(string $key): string
+    {
+        return hash('sha256', $key);
+    }
+
     private static function hash(string $email, string $secret): string
     {
         return hash_hmac('sha256', self::normalise($email), $secret);

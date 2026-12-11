@@ -81,6 +81,12 @@ final class KofiSubjectData
             // The applied rows stay as the replay guard; only their tie to the subscriber goes.
             DB::table(SubscriptionStateHandler::APPLIED_TABLE)->where('connection_id', $row->connection_id)
                 ->where('environment', $row->environment)->where('subscriber_key', $row->subscriber_key)->update(['subscriber_key' => null]);
+
+            // The scrub must not tie the subscriber's other transactions to them again.
+            DB::table(SubscriptionStateHandler::ERASED_TABLE)->insertOrIgnore([
+                'connection_id' => $row->connection_id, 'environment' => $row->environment,
+                'key_digest' => SubscriberKeys::digest((string) $row->subscriber_key),
+            ]);
         }
 
         foreach ($rows as $row) {

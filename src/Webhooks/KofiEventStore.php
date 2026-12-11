@@ -262,7 +262,11 @@ final class KofiEventStore
             return; // a deleted connection took its secret
         }
 
-        if ($key !== null) {
+        $erased = $key !== null && DB::table(SubscriptionStateHandler::ERASED_TABLE)->where([
+            'connection_id' => $row->connection_id, 'environment' => $row->environment, 'key_digest' => SubscriberKeys::digest($key),
+        ])->exists();
+
+        if ($key !== null && !$erased) {
             $applied()->update(['subscriber_key' => $key]);
         }
     }
