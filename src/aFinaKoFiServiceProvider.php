@@ -7,6 +7,8 @@ use Elcreator\aFina\Connectors\ConnectorRegistry;
 use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
 use Elcreator\aFinaKoFi\Console\WebhookUrlCommand;
+use Elcreator\aFinaKoFi\Webhooks\KofiWebhookProcessor;
+use Elcreator\aFinaKoFi\Webhooks\KofiWebhookVerifier;
 use EvolutionCMS\ServiceProvider;
 
 /** Registers the Ko-fi connector with the aFina kernel. The package depends on the kernel only. */
@@ -42,6 +44,23 @@ class aFinaKoFiServiceProvider extends ServiceProvider
             $register($this->app->make(ConnectorRegistry::class));
         } else {
             $this->app->afterResolving(ConnectorRegistry::class, $register);
+        }
+
+        // The kernel answers after a durable receipt and hands the processing off.
+        $webhooks = function (WebhookRegistry $registry): void {
+            if ($registry->verifier(KofiConnector::ID) === null) {
+                $registry->register(
+                    KofiConnector::ID,
+                    new KofiWebhookVerifier($this->app->make(ConnectionRepository::class)),
+                    new KofiWebhookProcessor(),
+                );
+            }
+        };
+
+        if ($this->app->resolved(WebhookRegistry::class)) {
+            $webhooks($this->app->make(WebhookRegistry::class));
+        } else {
+            $this->app->afterResolving(WebhookRegistry::class, $webhooks);
         }
     }
 

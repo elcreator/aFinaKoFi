@@ -4,3 +4,4 @@
 
 - Package skeleton: service provider, config, English messages.
 - Ko-fi connector: encrypted verification token, live/test environments, webhook address, Ko-fi page link, local health.
+- Webhook intake: form `data` payload, verification token check, test sends bound to the test environment, dedup by transaction or message id, quarantine of unknown types.
