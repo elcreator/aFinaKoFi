@@ -1,14 +1,15 @@
 # aFinaKoFi
 
-Ko-fi support, membership and shop notifications for Evolution CMS, built on the [aFina](https://github.com/elcreator/aFina) integration kernel.
+aFinaKoFi helps Evolution CMS site owners receive Ko-fi support, membership and shop notifications by registering a Ko-fi connector on the [aFina](https://github.com/elcreator/aFina) integration kernel with an encrypted verification token and a ready webhook address.
+
 It needs aFina only: no sCommerce, no Finance layer.
 
-## What it does
+## Features
 
-- Registers the `kofi` connector (notifications only, no operations).
-- Stores the Ko-fi verification token encrypted; the token is never shown in logs, health reports or API responses.
-- Gives you the webhook address to copy into Ko-fi and the link to your Ko-fi page (`ko-fi.com/<page>`).
-- Supports `live` and `test` environments, each with its own webhook address.
+- `kofi` connector (notifications only, no operations) with `live` and `test` environments, each with its own webhook address.
+- Verification token stored encrypted; never shown in logs, health reports or API responses.
+- Webhook address and Ko-fi page link ready to copy.
+- [Donation button snippet](docs/button.md) without third-party requests before a click.
 
 - Receives Ko-fi webhooks through the aFina intake: checks the verification token, answers 200 once the delivery is recorded, takes a retried delivery once, and quarantines an authentic event of an unknown type instead of failing it (Ko-fi would keep retrying).
 - Keeps every accepted event, verification token removed, in `afina_kofi_events` (run the migrations after install). Events stay `pending` until an event handler processes them, so nothing received before the fact-building release is lost. An authentic event that cannot be processed (unknown type, missing id) is answered 200 and kept as `quarantined` for recovery. The body aFina keeps on its webhook receipt (with `webhooks.store_body` or the queued handoff) is token-free as well.
@@ -32,14 +33,10 @@ aFina (>= 0.1.20) and Evolution CMS ^3.5.9 are required.
 3. In Ko-fi open Settings, API, Webhooks. Paste the address (https only) and copy the verification token into the connection.
 4. If you regenerate the token in Ko-fi, the old one stops working: update it in the connection.
 
-## Known limits
+## Documentation
 
-Ko-fi has no REST API and sends webhooks only when a payment is made. Therefore:
-
-- cancelling a subscription is not reported;
-- refunds and chargebacks are not reported;
-- fees are not reported;
-- past transactions cannot be read back; only a CSV export from the Ko-fi dashboard is available.
+- [Donation button](docs/button.md): the `kofiButton` snippet and Content Security Policy.
+- [Known limits](docs/known-limits.md): what Ko-fi does not report.
 
 ## Tests
 
