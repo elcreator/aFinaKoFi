@@ -134,3 +134,11 @@ it('registers the snippet and renders without any aFina connection configured', 
 it('keeps the button label in the English locale', function () {
     expect((require kofiPath('lang/en/global.php')))->toHaveKey('button_text');
 });
+
+it('never cancels the click and has no async window.open fallback', function () {
+    $script = kofiLoaderScript(kofiButton());
+
+    expect($script)->not->toContain('preventDefault')
+        ->and($script)->not->toContain('window.open')
+        ->and($script)->toContain("addEventListener('click'");
+});

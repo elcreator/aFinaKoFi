@@ -70,17 +70,19 @@ final class ButtonRenderer
     /** Small inline loader; no third-party code is bundled. */
     public static function loader(): string
     {
+        // The click is never cancelled: the link always opens the Ko-fi page itself
+        // (works when the script is blocked or fails); the click only starts the widget.
         return "(function(){if(window.kofiLoader){return;}window.kofiLoader=1;"
             . "function load(a){if(window.kofiLoaded){return;}window.kofiLoaded=1;"
             . "var s=document.createElement('script');s.src='" . self::WIDGET_URL . "';s.async=true;"
             . "s.onload=function(){try{kofiWidgetOverlay.draw(a.getAttribute('data-kofi-slug'),{'type':'floating-chat',"
             . "'floating-chat.donateButton.text':a.getAttribute('data-kofi-text'),"
             . "'floating-chat.donateButton.background-color':a.getAttribute('data-kofi-color'),"
-            . "'floating-chat.donateButton.text-color':'#fff'});}catch(e){window.open(a.href,'_blank','noopener');}};"
-            . "s.onerror=function(){window.kofiLoaded=0;window.open(a.href,'_blank','noopener');};"
+            . "'floating-chat.donateButton.text-color':'#fff'});}catch(e){}};"
+            . "s.onerror=function(){window.kofiLoaded=0;};"
             . "document.head.appendChild(s);}"
             . "document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a.kofi-button');"
-            . "if(a){e.preventDefault();load(a);}});"
+            . "if(a){load(a);}});"
             . "document.addEventListener('kofi:consent',function(){var a=document.querySelector('a.kofi-button');if(a){load(a);}});"
             . "})();";
     }
