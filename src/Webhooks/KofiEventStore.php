@@ -236,7 +236,8 @@ final class KofiEventStore
 
     /**
      * Fills the subscriber key of a counted transaction from before the key was stored, while the email is
-     * still there to compute it. Never creates a connection secret.
+     * still there to compute it. Never creates a connection secret. Which delivery was counted is not recorded, so
+     * the key is filled only when every delivery of the transaction carries the same email and none lost it already.
      *
      * @param array<string, mixed> $payload
      */
@@ -254,6 +255,19 @@ final class KofiEventStore
 
         if (!$applied()->exists()) {
             return;
+        }
+
+        $deliveries = DB::table(self::TABLE)->where([
+            'connection_id' => $row->connection_id, 'environment' => $row->environment, 'kofi_transaction_id' => $row->kofi_transaction_id,
+        ])->where('id', '!=', $row->id)->get(['payload', 'scrubbed_at', 'erased_at']);
+
+        foreach ($deliveries as $delivery) {
+            $other = json_decode((string) $delivery->payload, true);
+            $other = is_array($other) && is_string($other['email'] ?? null) ? KofiSubjectData::email($other['email']) : null;
+
+            if ($delivery->scrubbed_at !== null || $delivery->erased_at !== null || ($other !== null && $other !== $email)) {
+                return;
+            }
         }
 
         try {

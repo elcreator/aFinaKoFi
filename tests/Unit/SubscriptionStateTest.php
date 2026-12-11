@@ -267,6 +267,35 @@ it('never relinks an erased subscriber when the retention scrub reaches their ot
         ->and($data->count(null, $renewalTx))->toBe(1); // the scrubbed renewal event only, never the new subscription
 })->with(['linked' => false, 'legacy' => true]);
 
+it('leaves an older transaction unlinked when its deliveries carry different emails', function () {
+    $first = kofiPaidAt(KOFI_T0, ['message_id' => 'tx-msg-a', 'kofi_transaction_id' => 'tx-shared']);
+    $second = kofiPaidAt(KOFI_T0, ['message_id' => 'tx-msg-b', 'kofi_transaction_id' => 'tx-shared', 'email' => 'al@example.com']);
+    $store = new KofiEventStore(null, $this->keys);
+    $store->keep($this->connection, $first, 'live');
+    $store->keep($this->connection, $second, 'live');
+    ($this->pay)($second); // the later delivery was the one counted
+    ($this->pay)($first);
+    DB::table('kofi_applied_transactions')->update(['subscriber_key' => null]);
+    DB::table('afina_kofi_events')->update(['status' => 'processed']);
+
+    expect(DB::table('kofi_subscriptions')->count())->toBe(1)
+        ->and($store->scrubProcessed(new DateTimeImmutable('+1 day')))->toBe(2)
+        ->and(DB::table('kofi_applied_transactions')->value('subscriber_key'))->toBeNull();
+});
+
+it('links an older transaction whose deliveries all carry the same email', function () {
+    $jo = kofiPaidAt(KOFI_T0, ['message_id' => 'tx-msg-a', 'kofi_transaction_id' => 'tx-same']);
+    $store = new KofiEventStore(null, $this->keys);
+    $store->keep($this->connection, $jo, 'live');
+    $store->keep($this->connection, kofiPaidAt(KOFI_T0, ['message_id' => 'tx-msg-b', 'kofi_transaction_id' => 'tx-same', 'email' => ' JO.example@example.com']), 'live');
+    ($this->pay)($jo);
+    DB::table('kofi_applied_transactions')->update(['subscriber_key' => null]);
+    DB::table('afina_kofi_events')->update(['status' => 'processed']);
+    $store->scrubProcessed(new DateTimeImmutable('+1 day'));
+
+    expect(DB::table('kofi_applied_transactions')->value('subscriber_key'))->toBe(($this->row)()->subscriber_key);
+});
+
 it('scrubs without a link when the store has no subscriber keys', function () {
     $jo = kofiPaidAt(KOFI_T0);
     ($this->pay)($jo);
