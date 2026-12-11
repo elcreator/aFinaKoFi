@@ -40,6 +40,9 @@ final class KofiWebhookVerifier implements ConnectorWebhookVerifierInterface
             default => 'live',
         };
 
-        return new VerifiedWebhook($environment, $event->type, $event->dedupKey, null, $event->dedupKey !== null);
+        // The kernel stores and processes this copy, so the token never reaches a receipt body.
+        $storedBody = http_build_query(['data' => json_encode($event->data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION)]);
+
+        return new VerifiedWebhook($environment, $event->type, $event->dedupKey, null, $event->dedupKey !== null, $storedBody);
     }
 }

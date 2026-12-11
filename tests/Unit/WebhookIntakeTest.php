@@ -231,6 +231,50 @@ it('never keeps or reveals the token', function () {
         ->and($message)->not->toContain(KOFI_TEST_TOKEN);
 });
 
+it('hands the kernel a token-free body to store, which the processor still reads', function () {
+    $request = kofiRequest(kofiLive());
+    $verified = (new KofiWebhookVerifier($this->repo))->verify($request, $this->connection);
+
+    expect($verified->storedBody)->not->toBeNull()
+        ->and($verified->storedBody)->not->toContain(KOFI_TEST_TOKEN)
+        ->and(KofiEvent::decode((string) $verified->storedBody))->toBe(KofiEvent::parse($request->rawBody)->data);
+
+    $receipt = (new WebhookReceipts())->record($this->connection->id(), 'kofi', $verified, $request->rawBody, true);
+    $row = DB::table('afina_webhook_receipts')->where('id', $receipt['id'])->first();
+
+    expect($row->body)->toBe($verified->storedBody)
+        ->and($row->body_hash)->toBe('sha256:' . hash('sha256', $request->rawBody));
+
+    (new KofiWebhookProcessor())->process($this->connection, $verified, (string) $row->body);
+
+    expect(DB::table('afina_kofi_events')->value('kofi_transaction_id'))->toBe(KOFI_LIVE_TX);
+});
+
+it('never stores the token in a receipt body while body storage is on, also for a failed or quarantined delivery', function () {
+    $handler = new class implements KofiEventHandler {
+        public function handle(Connection $connection, KofiEvent $event, string $environment): void
+        {
+            throw new RuntimeException('down');
+        }
+    };
+    $registry = new WebhookRegistry();
+    $registry->register('kofi', new KofiWebhookVerifier($this->repo), new KofiWebhookProcessor($handler));
+    $receipts = new WebhookReceipts();
+    $intake = new ConnectorWebhookIntake($this->repo, $registry, $receipts, new SynchronousWebhookHandoff($registry, $receipts), storeBody: true);
+    $publicId = $this->connection->publicId();
+
+    expect($intake->handle($publicId, kofiRequest(kofiLive()))->status)->toBe(503)
+        ->and($intake->handle($publicId, kofiRequest(kofiLive(override: ['type' => 'Gift Card', 'message_id' => 'q-1'])))->status)->toBe(200);
+
+    $rows = ($this->receipts)();
+    $failed = $rows->firstWhere('state', 'failed');
+
+    expect($rows->pluck('state')->sort()->values()->all())->toBe(['failed', 'quarantined'])
+        ->and($failed->body)->toContain(KOFI_LIVE_TX)
+        ->and(json_encode($rows->all()))->not->toContain(KOFI_TEST_TOKEN)
+        ->and(DB::table('afina_kofi_events')->pluck('payload')->implode(''))->not->toContain(KOFI_TEST_TOKEN);
+});
+
 /** An intake whose Ko-fi processor has the given handler (or none). */
 function kofiIntakeWith(Elcreator\aFina\Connections\ConnectionRepository $repo, KofiEventHandler|Closure|null $handler): ConnectorWebhookIntake
 {
