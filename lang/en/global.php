@@ -16,6 +16,7 @@ return [
 
     'health_ok' => 'The connection is ready to receive notifications.',
     'health_intake_missing' => 'Ko-fi notifications cannot be received yet: the webhook intake is not installed.',
+    'health_body_stored' => 'aFina is set to store raw webhook bodies (webhooks.store_body or the queued handoff). Ko-fi sends the verification token inside the body, so it would be stored in plain text. Turn body storage off for this site.',
     'health_token' => 'Verification token',
     'health_token_missing' => 'The verification token is not set. Copy it from Settings, API, Webhooks in your Ko-fi account.',
     'health_status' => 'Connection status',

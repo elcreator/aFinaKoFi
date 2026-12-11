@@ -40,6 +40,8 @@ Ko-fi has no REST API and sends webhooks only when a payment is made. Therefore:
 - fees are not reported;
 - past transactions cannot be read back; only a CSV export from the Ko-fi dashboard is available.
 
+Ko-fi sends its verification token inside the webhook body. aFina's `webhooks.store_body` setting (also required by the `queued` handoff) stores raw bodies, and aFina cannot yet redact them per connector, so the token would be stored in plain text. Keep body storage off: the connection health turns degraded with a warning while it is on. Deliveries are still accepted, so no payment is lost.
+
 ## Tests
 
 ```

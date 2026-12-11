@@ -28,6 +28,7 @@ class aFinaKoFiServiceProvider extends ServiceProvider
             static fn (): string => (string) evo()->getConfig('site_url', ''),
             fn (): bool => $this->app->bound(WebhookRegistry::class)
                 && $this->app->make(WebhookRegistry::class)->verifier(KofiConnector::ID) !== null,
+            fn (): bool => self::kernelStoresBodies($this->app->make('config')),
         ));
 
         if (!$this->app->make('config')->get('cms.settings.' . self::NAME . '.enable', true)) {
@@ -65,6 +66,13 @@ class aFinaKoFiServiceProvider extends ServiceProvider
         } else {
             $this->app->afterResolving(WebhookRegistry::class, $webhooks);
         }
+    }
+
+    /** aFina keeps raw bodies when `webhooks.store_body` is on; the queued handoff requires it. */
+    public static function kernelStoresBodies($config): bool
+    {
+        return (bool) $config->get('cms.settings.aFina.webhooks.store_body', false)
+            || $config->get('cms.settings.aFina.webhooks.handoff') === 'queued';
     }
 
     public function boot(): void
