@@ -232,3 +232,13 @@ it('announces a renewal that only moves the period end', function () {
 
     expect(($this->announced)())->toHaveCount(2)->and((int) ($this->row)()->revision)->toBe(2);
 });
+
+it('warns about silence with the default settings after the lapse job ran', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    $this->now = KOFI_T0 + 36 * KOFI_DAY;
+    ($this->handler)()->lapse(($this->row)());
+
+    expect(($this->row)()->status)->toBe('lapsed')
+        ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now))->silent($this->connection))->toBeTrue()
+        ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => KOFI_T0 + 400 * KOFI_DAY))->silent($this->connection))->toBeFalse();
+});
