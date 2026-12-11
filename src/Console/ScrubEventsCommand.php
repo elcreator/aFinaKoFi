@@ -3,6 +3,8 @@
 namespace Elcreator\aFinaKoFi\Console;
 
 use Carbon\Carbon;
+use Elcreator\aFina\Connections\ConnectionRepository;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriberKeys;
 use Elcreator\aFinaKoFi\Webhooks\KofiEventStore;
 use Illuminate\Console\Command;
 
@@ -19,7 +21,7 @@ class ScrubEventsCommand extends Command
     {
         $days = max(1, (int) $this->laravel['config']->get('cms.settings.aFinaKoFi.events.scrub_processed_after_days', self::DEFAULT_DAYS));
         $limit = max(1, (int) $this->option('limit'));
-        $store = new KofiEventStore();
+        $store = new KofiEventStore(null, $this->laravel->bound(ConnectionRepository::class) ? new SubscriberKeys($this->laravel->make(ConnectionRepository::class)) : null);
         $before = Carbon::now()->subDays($days);
         $total = 0;
 

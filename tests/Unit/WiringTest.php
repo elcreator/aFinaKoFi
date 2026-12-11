@@ -185,6 +185,16 @@ it('scrubs supporter details from processed events after the retention period on
         ->and($payload('bad'))->toContain('jo.example@example.com');
 });
 
+it('keeps the subscriber link of an older counted transaction when the scheduled scrub runs', function () {
+    kofiKeep($this->connection, 'link', 'tx-link');
+    $key = (new Elcreator\aFinaKoFi\Subscriptions\SubscriberKeys($this->repo))->forEmail($this->connection, 'jo.example@example.com');
+    DB::table('kofi_applied_transactions')->insert(['connection_id' => $this->connection->id(), 'environment' => 'live', 'transaction_id' => 'tx-link']);
+    DB::table('afina_kofi_events')->update(['status' => 'processed', 'received_at' => Carbon::now()->subDays(31)]);
+
+    expect(kofiRun(new ScrubEventsCommand()))->toContain('scrubbed 1 events')
+        ->and(DB::table('kofi_applied_transactions')->value('subscriber_key'))->toBe($key);
+});
+
 it('shows pending and quarantined events in health as advice', function () {
     kofiKeep($this->connection, 'h-1', 'tx-h1');
     kofiKeep($this->connection, 'h-2', 'tx-h2');

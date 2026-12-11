@@ -11,6 +11,8 @@
 - Added: `afinakofi:scrub-events` (hourly) minimises processed events after `events.scrub_processed_after_days`.
 - Added: Subscription state from payments (Ko-fi reports no cancellation): a subscriber is active until the last payment plus one month plus `subscriptions.grace_days`, lapsed after, active again on a later payment; announced as `SupportStatusChanged`. The subscriber is an HMAC of the email under a per-connection secret kept with the connection's encrypted credentials, so no email is stored; erasure recomputes the key from the subject's email. `afinakofi:lapse-subscriptions` runs hourly; health warns when active subscriptions see no webhook for `subscriptions.silent_days`.
 - Added: A failed event waits 1, 2, 4... minutes (up to `events.max_backoff_minutes`, 60) before the drain retries it (`afina_kofi_events.next_attempt_at`); health counts events waiting for a retry separately. `afinakofi:requeue` returns quarantined events to pending (`--id`, `--connection`, `--all-quarantined`, `--dry-run`; refuses to run without a filter); erased, scrubbed and test events are not returned and are reported.
+- Fixed: A data subject request that names only a Ko-fi transaction id finds, exports and erases the subscription state after the retention scrub removed the email: `kofi_applied_transactions.subscriber_key` keeps the subscriber key (the HMAC, never the email) of each counted transaction, filled for older rows when their event is scrubbed. Erasure clears the key and keeps the row as the replay guard.
+- Fixed: The silence warning no longer disappears during a long outage once every subscription has lapsed: it holds until any Ko-fi event arrives.
 - Changed: README shortened, docs pages added (button, known limits).
 
 ## 0.1.0

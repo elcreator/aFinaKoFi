@@ -8,6 +8,8 @@ use Elcreator\aFina\Connections\ConnectionException;
 use Elcreator\aFina\Connections\ConnectionRepository;
 use Elcreator\aFina\Webhooks\UnprocessableWebhookException;
 use Elcreator\aFinaKoFi\Privacy\KofiSubjectData;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriberKeys;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriptionStateHandler;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 
@@ -30,7 +32,8 @@ final class KofiEventStore
 
     private int $maxBackoffMinutes;
 
-    public function __construct(?int $maxAttempts = null)
+    /** @param SubscriberKeys|null $keys lets the scrub keep the transaction-to-subscriber link of older rows */
+    public function __construct(?int $maxAttempts = null, private ?SubscriberKeys $keys = null)
     {
         $config = Container::getInstance()->bound('config') ? Container::getInstance()->make('config') : null;
         $this->maxAttempts = max(1, $maxAttempts ?? (int) ($config?->get('cms.settings.aFinaKoFi.events.max_attempts', self::DEFAULT_MAX_ATTEMPTS) ?? self::DEFAULT_MAX_ATTEMPTS));
@@ -219,13 +222,49 @@ final class KofiEventStore
         $count = 0;
 
         foreach ($rows as $row) {
+            $payload = json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR);
+            $this->linkSubscriber($row, $payload);
+
             $count += DB::table(self::TABLE)->where('id', $row->id)->whereNull('scrubbed_at')->update([
-                'payload' => self::encode(KofiSubjectData::minimise(json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR))),
+                'payload' => self::encode(KofiSubjectData::minimise($payload)),
                 'scrubbed_at' => $now, 'updated_at' => $now,
             ]);
         }
 
         return $count;
+    }
+
+    /**
+     * Fills the subscriber key of a counted transaction from before the key was stored, while the email is
+     * still there to compute it. Never creates a connection secret.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function linkSubscriber(object $row, array $payload): void
+    {
+        $email = is_string($payload['email'] ?? null) ? KofiSubjectData::email($payload['email']) : null;
+
+        if ($this->keys === null || $email === null || $row->kofi_transaction_id === null || $row->kofi_transaction_id === '') {
+            return;
+        }
+
+        $applied = fn () => DB::table(SubscriptionStateHandler::APPLIED_TABLE)->where([
+            'connection_id' => $row->connection_id, 'environment' => $row->environment, 'transaction_id' => $row->kofi_transaction_id,
+        ])->whereNull('subscriber_key');
+
+        if (!$applied()->exists()) {
+            return;
+        }
+
+        try {
+            $key = $this->keys->find($this->keys->connection((string) $row->connection_id), $email);
+        } catch (ConnectionException) {
+            return; // a deleted connection took its secret
+        }
+
+        if ($key !== null) {
+            $applied()->update(['subscriber_key' => $key]);
+        }
     }
 
     /** @return array{pending: int, retrying: int, quarantined: int} pending = due now; retrying = waiting out a pause */
