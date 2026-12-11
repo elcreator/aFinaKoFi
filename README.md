@@ -34,11 +34,12 @@ aFina (>= 0.1.20) and Evolution CMS ^3.5.9 are required.
 ```
 
 Defaults come from `cms.settings.aFinaKoFi.button` (`slug`, `text`, `color`); snippet parameters override them.
-Optional `&nonce=` is copied onto the inline loader script for a CSP that uses nonces. The snippet needs no aFina connection.
+Optional `&nonce=` is copied onto the inline loader script for a CSP that uses nonces. A per-request nonce needs the uncached
+call `[!kofiButton? &slug=`your-page` &nonce=`...`!]`: a cached `[[...]]` call would replay the first request's nonce and the CSP would block the loader. The snippet needs no aFina connection.
 
 - Without JavaScript the button is a plain link to `https://ko-fi.com/<page>`. An invalid page name renders nothing.
 - Before the visitor clicks, the page makes no request to any `*.ko-fi.com` host and sets no cookie.
-- A click loads the Ko-fi widget script once. Dispatching a `kofi:consent` event on `document` (for example from a consent
+- A click loads the Ko-fi widget script once. The floating widget belongs to one page name: clicking a button of another page replaces it. Dispatching a `kofi:consent` event on `document` (for example from a consent
   banner) loads it as well. If the script cannot be loaded, the link opens in a new tab.
 - The loader is a few lines of inline script; no third-party code is bundled.
 

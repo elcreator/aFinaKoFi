@@ -72,14 +72,20 @@ final class ButtonRenderer
     {
         // The click is never cancelled: the link always opens the Ko-fi page itself
         // (works when the script is blocked or fails); the click only starts the widget.
-        return "(function(){if(window.kofiLoader){return;}window.kofiLoader=1;"
-            . "function load(a){if(window.kofiLoaded){return;}window.kofiLoaded=1;"
-            . "var s=document.createElement('script');s.src='" . self::WIDGET_URL . "';s.async=true;"
-            . "s.onload=function(){try{kofiWidgetOverlay.draw(a.getAttribute('data-kofi-slug'),{'type':'floating-chat',"
+        // One floating widget serves one page name: a click on a button of another
+        // account replaces the overlay instead of keeping the first account's.
+        return "(function(){if(window.kofiLoader){return;}window.kofiLoader=1;var cur=null,pend=null,busy=0;"
+            . "function paint(a){try{var o=document.querySelectorAll('.floatingchat-container-wrap,.floatingchat-container-wrap-mobi');"
+            . "for(var i=0;i<o.length;i++){o[i].parentNode.removeChild(o[i]);}"
+            . "kofiWidgetOverlay.draw(a.getAttribute('data-kofi-slug'),{'type':'floating-chat',"
             . "'floating-chat.donateButton.text':a.getAttribute('data-kofi-text'),"
             . "'floating-chat.donateButton.background-color':a.getAttribute('data-kofi-color'),"
-            . "'floating-chat.donateButton.text-color':'#fff'});}catch(e){}};"
-            . "s.onerror=function(){window.kofiLoaded=0;};"
+            . "'floating-chat.donateButton.text-color':'#fff'});}catch(e){}}"
+            . "function load(a){var k=a.getAttribute('data-kofi-slug');if(k===cur){return;}cur=k;"
+            . "if(window.kofiWidgetOverlay){paint(a);return;}pend=a;if(busy){return;}busy=1;"
+            . "var s=document.createElement('script');s.src='" . self::WIDGET_URL . "';s.async=true;"
+            . "s.onload=function(){busy=0;paint(pend);};"
+            . "s.onerror=function(){busy=0;cur=null;};"
             . "document.head.appendChild(s);}"
             . "document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a.kofi-button');"
             . "if(a){load(a);}});"

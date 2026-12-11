@@ -142,3 +142,37 @@ it('never cancels the click and has no async window.open fallback', function () 
         ->and($script)->not->toContain('window.open')
         ->and($script)->toContain("addEventListener('click'");
 });
+
+it('switches the floating widget to the page of the clicked button', function () {
+    $node = trim((string) shell_exec('node -v 2>&1'));
+    if (!str_starts_with($node, 'v')) {
+        $this->markTestSkipped('node is not available');
+    }
+
+    $dir = sys_get_temp_dir();
+    $file = $dir . DIRECTORY_SEPARATOR . 'kofi-loader-' . uniqid() . '.js';
+    $harness = <<<'JS'
+var handlers = {}, drawn = [], removed = 0, scripts = [];
+function btn(slug) { return { getAttribute: function (n) { return n === 'data-kofi-slug' ? slug : 'x'; } }; }
+global.window = global;
+global.document = {
+  addEventListener: function (t, f) { handlers[t] = f; },
+  createElement: function () { var s = {}; scripts.push(s); return s; },
+  head: { appendChild: function () {} },
+  querySelectorAll: function () { return window.kofiWidgetOverlay ? [{ parentNode: { removeChild: function () { removed++; } } }] : []; }
+};
+%s
+function click(slug) { var b = btn(slug); handlers.click({ target: { closest: function () { return b; } } }); }
+click('a'); click('b');
+window.kofiWidgetOverlay = { draw: function (slug) { drawn.push(slug); } };
+scripts[0].onload();
+click('b'); click('a');
+console.log(JSON.stringify({ scripts: scripts.length, drawn: drawn, removed: removed }));
+JS;
+    file_put_contents($file, sprintf($harness, kofiLoaderScript(kofiButton())));
+    $out = json_decode((string) shell_exec('node ' . escapeshellarg($file) . ' 2>&1'), true);
+    @unlink($file);
+
+    // One script request; the pending click (b) wins, then a is redrawn after b without a second script; each draw clears the old overlay.
+    expect($out)->toBe(['scripts' => 1, 'drawn' => ['b', 'a'], 'removed' => 2]);
+});
