@@ -8,4 +8,11 @@
  */
 return [
     'enable' => (bool) env('AFINAKOFI_ENABLE', true),
+
+    // Page button: the Ko-fi page name, label (empty = default) and colour. Snippet parameters override these.
+    'button' => [
+        'slug' => (string) env('AFINAKOFI_BUTTON_SLUG', ''),
+        'text' => (string) env('AFINAKOFI_BUTTON_TEXT', ''),
+        'color' => (string) env('AFINAKOFI_BUTTON_COLOR', '#00B9FE'),
+    ],
 ];

@@ -7,6 +7,7 @@ use Elcreator\aFina\Connectors\ConnectorRegistry;
 use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
 use Elcreator\aFinaKoFi\Console\WebhookUrlCommand;
+use Elcreator\aFinaKoFi\Widget\ButtonRenderer;
 use EvolutionCMS\ServiceProvider;
 
 /** Registers the Ko-fi connector with the aFina kernel. The package depends on the kernel only. */
@@ -50,5 +51,26 @@ class aFinaKoFiServiceProvider extends ServiceProvider
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
 
         $this->commands([WebhookUrlCommand::class]);
+        $this->registerSnippets();
+    }
+
+    /**
+     * `[[kofiButton]]` or `[[kofiButton? &slug=`name` &text=`Support me` &color=`#00B9FE`]]`.
+     * Needs no aFina connection: it is a link until the visitor clicks it.
+     */
+    protected function registerSnippets(): void
+    {
+        evo()->addSnippet('kofiButton', static function ($params = []): string {
+            $params = is_array($params) ? $params : [];
+            $defaults = (array) config('cms.settings.' . self::NAME . '.button', []);
+
+            foreach (['slug', 'text', 'color'] as $key) {
+                if (!isset($params[$key]) || $params[$key] === '') {
+                    $params[$key] = $defaults[$key] ?? '';
+                }
+            }
+
+            return ButtonRenderer::render($params, (string) __(self::NAME . '::global.button_text'));
+        }, '');
     }
 }
