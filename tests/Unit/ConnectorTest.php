@@ -119,7 +119,8 @@ it('reports local health, warns about a non-https site and never exposes the tok
         ->and($ready['webhook_url'])->toContain('/afina/webhooks/')
         ->and($missing['ok'])->toBeFalse()
         ->and($warn['ok'])->toBeTrue()
-        ->and(array_column($warn['checks'], 'level'))->toContain('warning');
+        ->and($warn['checks']['https'])->toBe('warning')
+        ->and($ready['checks'])->not->toHaveKey('https');
 
     foreach ([$ready, $missing, $warn] as $report) {
         expect(json_encode($report))->not->toContain(KOFI_TEST_TOKEN);
@@ -193,4 +194,49 @@ it('exposes English messages and every used key exists', function () {
     $dynamic = array_map(static fn ($f) => 'field_' . $f['key'], [...$manifest->publicSettings, ...$manifest->secretSettings]);
 
     expect(array_diff(array_unique([...array_filter($m[1], static fn ($k) => !str_ends_with($k, '_')), ...$dynamic]), array_keys($messages)))->toBe([]);
+});
+
+it('recovers from error status once the settings are fine and exposes the URLs in kernel checks', function () {
+    $repo = kofiRepository();
+    $connector = new KofiConnector($repo, fn () => 'https://site.example.test');
+    $connection = kofiConnection($repo, 'live', true, 'error');
+    $report = $connector->health($connection);
+
+    expect($report['ok'])->toBeTrue()
+        ->and($report['message'])->not->toContain('missing');
+
+    // What the kernel keeps: string keys with scalar or null values.
+    foreach ($report['checks'] as $key => $value) {
+        expect(is_string($key) && (is_scalar($value) || $value === null))->toBeTrue();
+    }
+
+    expect($report['checks']['webhook_url'])->toBe($connector->webhookUrl($connection))
+        ->and($report['checks']['page_url'])->toBe('https://ko-fi.com/demopage');
+});
+
+it('reports a failing health with a message that names the problem', function () {
+    $repo = kofiRepository();
+    $connector = new KofiConnector($repo, fn () => 'https://site.example.test');
+    $report = $connector->health(kofiConnection($repo, 'live', false, 'active', 'no-token'));
+
+    expect($report['ok'])->toBeFalse()
+        ->and($report['message'])->toContain('token')
+        ->and($report['checks']['token'])->toBe('missing');
+});
+
+it('normalizes a pasted Ko-fi URL where the page is read and flags an invalid page', function () {
+    $repo = kofiRepository();
+    $connector = new KofiConnector($repo, fn () => 'https://site.example.test');
+    $pasted = $repo->upsert(new \Elcreator\aFina\Connections\ConnectionChange('kofi', 'notifications', 'live', 'pasted', 'active', ['page' => 'https://ko-fi.com/demopage/']));
+    $bad = $repo->upsert(new \Elcreator\aFina\Connections\ConnectionChange('kofi', 'notifications', 'live', 'bad', 'active', ['page' => 'bad page!']));
+
+    expect($connector->pageUrl($pasted))->toBe('https://ko-fi.com/demopage')
+        ->and($connector->pageUrl($bad))->toBeNull()
+        ->and($connector->health($bad)['checks']['page'])->toBe('invalid');
+});
+
+it('requires a real minimum aFina version', function () {
+    $composer = json_decode((string) file_get_contents(kofiPath('composer.json')), true);
+
+    expect($composer['require']['elcreator/afina'])->toBe('^0.1.20');
 });

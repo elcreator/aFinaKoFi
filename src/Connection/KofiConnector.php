@@ -8,6 +8,7 @@ use Elcreator\aFina\Connections\ConnectionRepository;
 use Elcreator\aFina\Connectors\ConnectorInterface;
 use Elcreator\aFina\Connectors\ConnectorManifest;
 use Elcreator\aFinaKoFi\aFinaKoFiServiceProvider;
+use Illuminate\Container\Container;
 
 /**
  * Ko-fi: notifications only. Ko-fi has no read API; the site receives webhooks,
@@ -53,11 +54,16 @@ final class KofiConnector implements ConnectorInterface
         return rtrim(($this->siteUrl)(), '/') . '/afina/webhooks/' . $connection->publicId();
     }
 
-    /** Public Ko-fi page of the creator, or null when no page name is set. */
+    /** Public Ko-fi page of the creator, or null when no page name is set or it is invalid. */
     public function pageUrl(ConnectionInterface $connection): ?string
     {
         $connection = $this->connections->get($connection->id());
-        $page = (string) ($connection->config()['page'] ?? '');
+
+        try {
+            $page = ConnectionSettings::fromArray($connection->config())->page;
+        } catch (KofiSettingsException) {
+            return null;
+        }
 
         return $page === '' ? null : 'https://ko-fi.com/' . rawurlencode($page);
     }
@@ -68,34 +74,69 @@ final class KofiConnector implements ConnectorInterface
     }
 
     /**
-     * Local checks only: nothing can be probed on the Ko-fi side.
+     * Local checks only: nothing can be probed on the Ko-fi side. Health follows the stored
+     * settings, not the status of the previous check, so a corrected connection recovers.
+     * aFina keeps only scalar `checks` by string key, so the addresses to copy travel there too.
      *
      * @return array<string, mixed>
      */
     public function health(ConnectionInterface $connection): array
     {
         $connection = $this->connections->get($connection->id());
-        $checks = [
-            ['name' => 'aFinaKoFi::global.health_token', 'ok' => $connection->hasCredentials(),
-                'message' => $connection->hasCredentials() ? null : 'aFinaKoFi::global.health_token_missing'],
-            ['name' => 'aFinaKoFi::global.health_status', 'ok' => $connection->status() === 'active', 'message' => null],
-        ];
+        $failures = [];
+        $checks = [];
+
+        $token = 'ok';
+
+        if (!$connection->hasCredentials()) {
+            $token = 'missing';
+            $failures[] = 'aFinaKoFi::global.health_token_missing';
+        } else {
+            try {
+                ConnectionSettings::assertVerificationToken((string) ($this->connections->credentials($connection->id())['verification_token'] ?? ''));
+            } catch (KofiSettingsException) {
+                $token = 'invalid';
+                $failures[] = 'aFinaKoFi::global.error_token_invalid';
+            }
+        }
+
+        $checks['token'] = $token;
+
+        try {
+            ConnectionSettings::fromArray($connection->config());
+            $checks['page'] = 'ok';
+        } catch (KofiSettingsException) {
+            $checks['page'] = 'invalid';
+            $failures[] = 'aFinaKoFi::global.error_settings_invalid';
+        }
 
         if ($connection->environment() === 'test') {
-            $checks[] = ['name' => 'aFinaKoFi::global.health_test_mode', 'ok' => true, 'message' => null];
+            $checks['test_mode'] = 'ok';
         }
 
+        // A warning is advice, not a failure: it does not turn the connection unhealthy.
         if (!str_starts_with(($this->siteUrl)(), 'https://')) {
-            $checks[] = ['name' => 'aFinaKoFi::global.health_https', 'ok' => false, 'level' => 'warning',
-                'message' => 'aFinaKoFi::global.health_https_message'];
+            $checks['https'] = 'warning';
         }
+
+        $webhookUrl = $this->webhookUrl($connection);
+        $pageUrl = $this->pageUrl($connection);
+        $checks['webhook_url'] = $webhookUrl;
+        $checks['page_url'] = $pageUrl;
 
         return [
-            'ok' => !in_array(false, array_column(array_filter($checks, static fn ($c) => ($c['level'] ?? '') !== 'warning'), 'ok'), true),
-            'message' => 'aFinaKoFi::global.health_ok',
-            'webhook_url' => $this->webhookUrl($connection),
-            'page_url' => $this->pageUrl($connection),
+            'ok' => $failures === [],
+            'message' => self::translate($failures[0] ?? 'aFinaKoFi::global.health_ok'),
+            'webhook_url' => $webhookUrl,
+            'page_url' => $pageUrl,
             'checks' => $checks,
         ];
+    }
+
+    private static function translate(string $key): string
+    {
+        $app = Container::getInstance();
+
+        return $app->bound('translator') ? (string) $app->make('translator')->get($key) : $key;
     }
 }
