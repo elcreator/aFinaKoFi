@@ -131,6 +131,28 @@ it('drains the backlog from the command and schedules it with the scrub', functi
         ->toContain('afinakofi:drain', 'afinakofi:scrub-events');
 });
 
+it('takes a resend under a new message id as the same fact on the delivery path', function () {
+    $provider = new aFinaKoFiServiceProvider($this->app);
+    $provider->register();
+    $provider->boot();
+    $registry = $this->app->make(WebhookRegistry::class);
+    $receipts = new WebhookReceipts();
+    $intake = new ConnectorWebhookIntake($this->repo, $registry, $receipts, new SynchronousWebhookHandoff($registry, $receipts));
+    $send = fn (array $override) => $intake->handle($this->connection->publicId(), new WebhookRequest(
+        http_build_query(['data' => json_encode(kofiFixture('single-tip', ['kofi_transaction_id' => 'e2e-2'] + $override))]),
+        ['content-type' => 'application/x-www-form-urlencoded'],
+    ))->status;
+
+    expect($send(['message_id' => 'r-1']))->toBe(200)
+        ->and($send(['message_id' => 'r-2']))->toBe(200)
+        // Same transaction under another type and the same amount: the alias finds the fact.
+        ->and($send(['message_id' => 'r-3', 'type' => 'Commission']))->toBe(200)
+        ->and(DB::table('afina_facts')->count())->toBe(1)
+        ->and(DB::table('afina_events')->count())->toBe(1)
+        ->and(DB::table('afina_event_aliases')->where('alias_type', PaymentFactHandler::ALIAS)->value('alias_value'))->toBe('e2e-2')
+        ->and(DB::table('afina_kofi_events')->pluck('status')->unique()->values()->all())->toBe(['processed']);
+});
+
 it('drains nothing without a handler', function () {
     kofiKeep($this->connection, 'd-1', 'tx-d1');
 
@@ -166,6 +188,8 @@ it('shows pending and quarantined events in health as advice', function () {
     kofiKeep($this->connection, 'h-1', 'tx-h1');
     kofiKeep($this->connection, 'h-2', 'tx-h2');
     DB::table('afina_kofi_events')->where('message_id', 'h-2')->update(['status' => 'quarantined']);
+    $this->app->instance('translator', new Illuminate\Translation\Translator(new Illuminate\Translation\FileLoader(new Illuminate\Filesystem\Filesystem(), kofiPath('lang')), 'en'));
+    (new aFinaKoFiServiceProvider($this->app))->boot();
     $connector = new KofiConnector($this->repo, static fn () => 'https://shop.example', static fn () => true, new KofiEventStore());
 
     $report = $connector->health($this->connection);
@@ -173,5 +197,7 @@ it('shows pending and quarantined events in health as advice', function () {
     expect($report['ok'])->toBeTrue()
         ->and($report['checks']['events'])->toBe('warning')
         ->and($report['checks']['events_pending'])->toBe(1)
-        ->and($report['checks']['events_quarantined'])->toBe(1);
+        ->and($report['checks']['events_quarantined'])->toBe(1)
+        ->and($report['message'])->toContain('1 Ko-fi event(s) could not be processed')
+        ->and($report['message'])->toContain('1 Ko-fi event(s) are waiting');
 });

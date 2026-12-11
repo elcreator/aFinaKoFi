@@ -138,8 +138,18 @@ final class KofiConnector implements ConnectorInterface
         }
 
         // Advice, not a failure: quarantined events need a look, pending ones wait for the drain.
+        $notes = '';
+
         if ($this->events !== null) {
             $counts = $this->events->counts($connection->id());
+
+            // Shown in the message too: the connections page shows only the message.
+            foreach (['quarantined', 'pending'] as $state) {
+                if ($counts[$state] > 0) {
+                    $notes .= ' ' . self::translate('aFinaKoFi::global.health_events_' . $state, ['count' => $counts[$state]]);
+                }
+            }
+
             $checks['events'] = $counts['quarantined'] > 0 ? 'warning' : 'ok';
             $checks['events_pending'] = $counts['pending'];
             $checks['events_quarantined'] = $counts['quarantined'];
@@ -152,7 +162,7 @@ final class KofiConnector implements ConnectorInterface
         // address is needed to finish setup even while a check still fails.
         return [
             'ok' => $failures === [],
-            'message' => self::translate($failures === [] ? 'aFinaKoFi::global.health_ok' : $failures[0])
+            'message' => self::translate($failures === [] ? 'aFinaKoFi::global.health_ok' : $failures[0]) . $notes
                 . ' ' . self::translate('aFinaKoFi::global.webhook_url_help') . ' ' . $webhookUrl,
             'webhook_url' => $webhookUrl,
             'page_url' => $pageUrl,
@@ -160,10 +170,10 @@ final class KofiConnector implements ConnectorInterface
         ];
     }
 
-    private static function translate(string $key): string
+    private static function translate(string $key, array $replace = []): string
     {
         $app = Container::getInstance();
 
-        return $app->bound('translator') ? (string) $app->make('translator')->get($key) : $key;
+        return $app->bound('translator') ? (string) $app->make('translator')->get($key, $replace) : $key;
     }
 }
