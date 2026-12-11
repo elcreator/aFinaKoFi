@@ -17,14 +17,6 @@ use Illuminate\Support\Facades\DB;
 
 const KOFI_LIVE_TX = '5c2a7f10-9d3e-4b8a-a1f2-3e4d5c6b7a81';
 
-/** A documented example (`kofi-docs/webhooks-page.txt`) carrying the suite's test token. */
-function kofiFixture(string $name = 'single-tip', array $override = []): array
-{
-    $payload = json_decode((string) file_get_contents(kofiPath('tests/Fixtures/' . $name . '.json')), true);
-
-    return array_replace($payload, $override);
-}
-
 /** A live payment: the example with a real-looking transaction id. */
 function kofiLive(string $name = 'single-tip', array $override = []): array
 {

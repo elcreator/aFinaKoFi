@@ -52,6 +52,14 @@ function kofiBoot(): Container
     return $container;
 }
 
+/** A documented example (`kofi-docs/webhooks-page.txt`) carrying the suite's test token. */
+function kofiFixture(string $name = 'single-tip', array $override = []): array
+{
+    $payload = json_decode((string) file_get_contents(kofiPath('tests/Fixtures/' . $name . '.json')), true);
+
+    return array_replace($payload, $override);
+}
+
 function kofiRepository(): ConnectionRepository
 {
     return new ConnectionRepository(new Crypt(Crypt::generateKey()));

@@ -7,6 +7,8 @@ use Elcreator\aFina\Connectors\ConnectorRegistry;
 use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
 use Elcreator\aFinaKoFi\Console\WebhookUrlCommand;
+use Elcreator\aFinaKoFi\Privacy\KofiSubjectData;
+use Elcreator\aFinaKoFi\Privacy\SubjectListener;
 use Elcreator\aFinaKoFi\Webhooks\KofiEventHandler;
 use Elcreator\aFinaKoFi\Webhooks\KofiWebhookProcessor;
 use Elcreator\aFinaKoFi\Webhooks\KofiWebhookVerifier;
@@ -30,6 +32,11 @@ class aFinaKoFiServiceProvider extends ServiceProvider
                 && $this->app->make(WebhookRegistry::class)->verifier(KofiConnector::ID) !== null,
             fn (): bool => self::kernelStoresBodies($this->app->make('config')),
         ));
+
+        // Stored events stay subject to erasure even while the package is disabled.
+        if ($this->app->bound('events')) {
+            $this->app->make('events')->listen(SubjectListener::EVENT, new SubjectListener(static fn (): KofiSubjectData => new KofiSubjectData()));
+        }
 
         if (!$this->app->make('config')->get('cms.settings.' . self::NAME . '.enable', true)) {
             return;

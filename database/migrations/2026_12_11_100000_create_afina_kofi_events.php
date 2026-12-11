@@ -27,6 +27,8 @@ return new class extends Migration {
             $table->string('status', 16); // pending|processed|quarantined
             $table->timestamp('received_at', 3);
             $table->timestamp('processed_at', 3)->nullable();
+            $table->timestamp('erased_at', 3)->nullable(); // data subject erasure scrubbed the payload
+            $table->string('erasure_id', 64)->nullable();
             $table->timestamps(3);
 
             $table->unique(['connection_id', 'dedup_key'], 'afina_kofi_events_dedup');
