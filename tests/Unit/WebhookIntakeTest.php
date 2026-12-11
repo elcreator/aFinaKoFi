@@ -363,3 +363,28 @@ it('registers the webhook intake with the kernel, and not when disabled', functi
 
     expect($disabled->make(WebhookRegistry::class)->verifier('kofi'))->toBeNull();
 });
+
+it('drains past pending events of removed connections instead of stalling on them', function () {
+    $intake = kofiIntakeWith($this->repo, null);
+    $publicId = $this->connection->publicId();
+
+    foreach (['o-1', 'o-2', 'o-3'] as $id) {
+        $intake->handle($publicId, kofiRequest(kofiLive(override: ['message_id' => $id])));
+    }
+
+    DB::table('afina_kofi_events')->update(['connection_id' => '00000000-0000-4000-8000-00000000dead']);
+    $intake->handle($publicId, kofiRequest(kofiLive(override: ['message_id' => 'v-1'])));
+
+    $handler = new class implements KofiEventHandler {
+        public array $seen = [];
+
+        public function handle(Connection $connection, KofiEvent $event, string $environment): void
+        {
+            $this->seen[] = $event->messageId;
+        }
+    };
+
+    expect((new KofiEventStore())->drain($handler, $this->repo, 2))->toBe(1)
+        ->and($handler->seen)->toBe(['v-1'])
+        ->and(DB::table('afina_kofi_events')->where('status', 'pending')->count())->toBe(3);
+});

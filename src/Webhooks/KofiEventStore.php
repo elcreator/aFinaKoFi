@@ -48,16 +48,31 @@ final class KofiEventStore
     public function drain(KofiEventHandler $handler, ConnectionRepository $connections, int $limit = 500): int
     {
         $done = 0;
+        $last = 0;
 
-        foreach (DB::table(self::TABLE)->where('status', 'pending')->orderBy('id')->limit($limit)->get() as $row) {
-            try {
-                $connection = $connections->get($row->connection_id);
-            } catch (ConnectionException) {
-                continue; // the connection was removed; its events stay for erasure, not processing
+        // Pages by id, so events of removed connections are passed over instead of filling every batch.
+        while ($done < $limit) {
+            $rows = DB::table(self::TABLE)->where('status', 'pending')->where('id', '>', $last)->orderBy('id')->limit($limit)->get();
+
+            if ($rows->isEmpty()) {
+                break;
             }
 
-            $this->handle($row, $connection, $handler);
-            $done++;
+            foreach ($rows as $row) {
+                $last = $row->id;
+
+                try {
+                    $connection = $connections->get($row->connection_id);
+                } catch (ConnectionException) {
+                    continue; // the connection was removed; its events stay for erasure, not processing
+                }
+
+                $this->handle($row, $connection, $handler);
+
+                if (++$done >= $limit) {
+                    break 2;
+                }
+            }
         }
 
         return $done;
