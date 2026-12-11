@@ -31,9 +31,16 @@ aFina (>= 0.1.27) and Evolution CMS ^3.5.9 are required.
 
 ## Documentation
 
+- [Configuration reference](docs/configuration.md): every option of this package and where it is set.
 - [Donation button](docs/button.md): the `kofiButton` snippet and Content Security Policy.
 - [Payment facts](docs/payment-facts.md): facts, drain, scrub and manual refunds.
 - [Known limits](docs/known-limits.md): what Ko-fi does not report.
+
+## Turning the package off
+
+Set `AFINAKOFI_ENABLED=false` (or `enabled` in the config file). The package then registers nothing in the core except its data subject listener: the connector, webhook intake, payment facts, schedules, commands and the `kofiButton` snippet stop. Migrations, config and language files stay. Find, export and erase still cover the events stored while the package was on.
+
+Webhooks that arrive while the package is off are not stored or queued for it and are not delivered after it is turned on again. The package has no event consumer of its own, so there is no lossless temporary stop: to keep the events, leave it on and pause the consumers that use them. For a staging copy of a site, set `AFINAKOFI_ENABLED=false`.
 
 ## Tests
 

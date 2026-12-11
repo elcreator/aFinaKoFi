@@ -1,6 +1,6 @@
 # Donation button
 
-Back to the [README](../README.md).
+Back to the [README](../README.md). All options: [Configuration reference](configuration.md).
 
 ```
 [[kofiButton? &slug=`your-page` &text=`Support me` &color=`#00B9FE`]]
