@@ -6,7 +6,7 @@ use Elcreator\aFina\Connections\Connection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Subscriptions that were active (or recently lapsed) when the last webhook arrived, and no webhook since for a
+ * Subscriptions that were active (within their period end plus grace) when the last webhook arrived, and no webhook since for a
  * while: Ko-fi may have stopped delivering, or the token or address changed. The warning holds until any event
  * arrives, however long the outage, even after the lapse job marked every subscription lapsed, or until an operator
  * dismisses it; the next event re-arms it.

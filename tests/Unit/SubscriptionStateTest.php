@@ -251,6 +251,7 @@ it('never relinks an erased subscriber when the retention scrub reaches their ot
 
     $data = new KofiSubjectData($this->keys);
     $renewalTx = [$joRenewal->data['kofi_transaction_id']];
+    $key = ($this->row)()->subscriber_key;
     expect($data->erase(null, [$jo->data['kofi_transaction_id']], 'admin', 'request'))->toBe(2);
 
     DB::table('afina_kofi_events')->update(['status' => 'processed']);
@@ -258,7 +259,7 @@ it('never relinks an erased subscriber when the retention scrub reaches their ot
 
     expect(DB::table('kofi_applied_transactions')->whereNotNull('subscriber_key')->count())->toBe(0)
         ->and(DB::table('kofi_erased_subscribers')->count())->toBe(1)
-        ->and(DB::table('kofi_erased_subscribers')->value('key_digest'))->not->toBe(hash_hmac('sha256', 'jo.example@example.com', ''));
+        ->and(DB::table('kofi_erased_subscribers')->value('key_digest'))->toBe(hash('sha256', $key))->not->toBe($key);
 
     $this->now = KOFI_T0 + 200 * KOFI_DAY;
     ($this->pay)(kofiPaidAt($this->now)); // the same email subscribes again later
