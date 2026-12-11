@@ -212,3 +212,23 @@ it('leaves a row waiting out its pause alone on a redelivery', function () {
 
     expect($handler->done)->toBe(['m-1']);
 });
+
+it('rejects an invalid requeue id instead of widening to the connection', function (array $args) {
+    DB::table('afina_kofi_events')->where('message_id', 'm-1')->update(['status' => 'quarantined']);
+    $command = new Elcreator\aFinaKoFi\Console\RequeueEventsCommand();
+    $command->setLaravel(new class () extends Illuminate\Container\Container {
+        public function runningUnitTests(): bool
+        {
+            return true;
+        }
+    });
+    $args['--connection'] ??= $this->connection->id();
+    $code = $command->run(new Symfony\Component\Console\Input\ArrayInput($args), new Symfony\Component\Console\Output\BufferedOutput());
+
+    expect($code)->toBe(1)
+        ->and(($this->row)('m-1')->status)->toBe('quarantined');
+})->with([
+    'zero with connection' => [['--id' => ['0']]],
+    'non numeric with connection' => [['--id' => ['abc']]],
+    'negative id only' => [['--id' => ['-3'], '--connection' => '']],
+]);

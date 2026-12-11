@@ -14,7 +14,19 @@ class RequeueEventsCommand extends Command
 
     public function handle(): int
     {
-        $ids = array_values(array_filter(array_map('intval', (array) $this->option('id')), fn (int $id) => $id > 0));
+        $ids = [];
+
+        foreach ((array) $this->option('id') as $raw) {
+            // Dropping a bad id would widen the requeue to the whole connection.
+            if (!is_scalar($raw) || !preg_match('/^[1-9][0-9]*$/', trim((string) $raw))) {
+                $this->error('[afinakofi:requeue] --id must be a positive integer.');
+
+                return self::FAILURE;
+            }
+
+            $ids[] = (int) trim((string) $raw);
+        }
+
         $connection = trim((string) $this->option('connection')) ?: null;
         $all = (bool) $this->option('all-quarantined');
 
