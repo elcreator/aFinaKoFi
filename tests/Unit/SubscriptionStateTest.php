@@ -409,6 +409,19 @@ it('keeps the silence warning through a long outage until any event arrives', fu
     expect($health())->toBeFalse(); // the subscription lapsed long before the last event: nothing to expect
 });
 
+it('keeps the silence warning for a subscription that was active at the last event only through its grace', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0)); // period ends on day 31, grace until day 34
+    $this->now = KOFI_T0 + 32 * KOFI_DAY;
+    ($this->pay)(KofiEvent::fromPayload(kofiFixture('single-tip', ['kofi_transaction_id' => 'tip-in-grace'])));
+    $this->now = KOFI_T0 + 40 * KOFI_DAY;
+    ($this->handler)()->lapse(($this->row)());
+    $this->now = KOFI_T0 + 70 * KOFI_DAY;
+
+    expect(($this->row)()->status)->toBe('lapsed')
+        ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now, 3))->silent($this->connection))->toBeTrue()
+        ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now, 0))->silent($this->connection))->toBeFalse();
+});
+
 it('counts a Ko-fi transaction once even when a replay carries another message id and email', function () {
     $first = kofiPaidAt(KOFI_T0, ['kofi_transaction_id' => 'same-tx']);
     $replay = kofiPaidAt(KOFI_T0, ['kofi_transaction_id' => 'same-tx', 'email' => 'other@example.com']);

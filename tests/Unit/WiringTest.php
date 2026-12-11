@@ -195,6 +195,22 @@ it('keeps the subscriber link of an older counted transaction when the scheduled
         ->and(DB::table('kofi_applied_transactions')->value('subscriber_key'))->toBe($key);
 });
 
+it('passes the configured grace days to the silence warning', function (int $grace, bool $warns) {
+    $this->app->instance('translator', new Illuminate\Translation\Translator(new Illuminate\Translation\FileLoader(new Illuminate\Filesystem\Filesystem(), kofiPath('lang')), 'en'));
+    $this->app->make('config')->set('cms.settings.aFinaKoFi.subscriptions.grace_days', $grace);
+    (new aFinaKoFiServiceProvider($this->app))->register();
+    $day = 86400;
+    $key = ['connection_id' => $this->connection->id(), 'environment' => 'live'];
+    DB::table('kofi_activity')->insert($key + ['last_event_at' => time() - 40 * $day]);
+    // Its period ended a day before the last event: active then only through the grace.
+    DB::table('kofi_subscriptions')->insert($key + [
+        'subscriber_key' => str_repeat('a', 64), 'subscription_id' => 'sub-1', 'tier_name' => null, 'status' => 'lapsed',
+        'first_payment_at' => time() - 72 * $day, 'last_payment_at' => time() - 72 * $day, 'period_end' => time() - 41 * $day, 'revision' => 2,
+    ]);
+
+    expect(isset($this->app->make(KofiConnector::class)->health($this->connection)['checks']['silent']))->toBe($warns);
+})->with(['no grace' => [0, false], 'default grace' => [3, true]]);
+
 it('shows pending and quarantined events in health as advice', function () {
     kofiKeep($this->connection, 'h-1', 'tx-h1');
     kofiKeep($this->connection, 'h-2', 'tx-h2');

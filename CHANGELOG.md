@@ -13,7 +13,7 @@
 - Added: A failed event waits 1, 2, 4... minutes (up to `events.max_backoff_minutes`, 60) before the drain retries it (`afina_kofi_events.next_attempt_at`); health counts events waiting for a retry separately. `afinakofi:requeue` returns quarantined events to pending (`--id`, `--connection`, `--all-quarantined`, `--dry-run`; refuses to run without a filter); erased, scrubbed and test events are not returned and are reported.
 - Fixed: A data subject request that names only a Ko-fi transaction id finds, exports and erases the subscription state after the retention scrub removed the email: `kofi_applied_transactions.subscriber_key` keeps the subscriber key (the HMAC, never the email) of each counted transaction, filled for older rows when their event is scrubbed and every delivery of the transaction carries the same email. Erasure clears the key and keeps the row as the replay guard.
 - Fixed: After an erasure, the retention scrub no longer restores the erased subscriber's link on their other transactions: `kofi_erased_subscribers` keeps an opaque digest of the erased subscriber key, and the scrub skips any key found there.
-- Fixed: The silence warning no longer disappears during a long outage once every subscription has lapsed: it holds until any Ko-fi event arrives.
+- Fixed: The silence warning no longer disappears during a long outage once every subscription has lapsed: it holds until any Ko-fi event arrives. A subscription counts as active at the last event through its period end plus `subscriptions.grace_days`, so one kept active only by its grace keeps the warning too.
 - Changed: README shortened, docs pages added (button, known limits).
 
 ## 0.1.0

@@ -45,7 +45,11 @@ class aFinaKoFiServiceProvider extends ServiceProvider
             fn (): bool => $this->app->bound(WebhookRegistry::class)
                 && $this->app->make(WebhookRegistry::class)->verifier(KofiConnector::ID) !== null,
             new KofiEventStore(),
-            new SubscriptionHealth((int) config('cms.settings.' . self::NAME . '.subscriptions.silent_days', SubscriptionHealth::DEFAULT_SILENT_DAYS)),
+            new SubscriptionHealth(
+                (int) config('cms.settings.' . self::NAME . '.subscriptions.silent_days', SubscriptionHealth::DEFAULT_SILENT_DAYS),
+                null,
+                (int) config('cms.settings.' . self::NAME . '.subscriptions.grace_days', SubscriptionStateHandler::DEFAULT_GRACE_DAYS),
+            ),
         ));
 
         // Stored events stay subject to erasure even while the package is disabled.

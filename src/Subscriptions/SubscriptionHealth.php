@@ -14,12 +14,12 @@ final class SubscriptionHealth
 {
     public const DEFAULT_SILENT_DAYS = 35;
 
-    /** A subscription that lapsed shortly before the last event still counts, so the default silence is reachable. */
-    private const LAPSED_WINDOW_DAYS = 31;
-
     /** @param \Closure(): int|null $clock unix time, injectable for tests */
-    public function __construct(private int $silentDays = self::DEFAULT_SILENT_DAYS, private ?\Closure $clock = null)
-    {
+    public function __construct(
+        private int $silentDays = self::DEFAULT_SILENT_DAYS,
+        private ?\Closure $clock = null,
+        private int $graceDays = SubscriptionStateHandler::DEFAULT_GRACE_DAYS,
+    ) {
     }
 
     public function silent(Connection $connection): bool
@@ -36,11 +36,12 @@ final class SubscriptionHealth
             return false;
         }
 
-        // Anchored to the last event, not to now, so a long outage does not age every subscription out of the check.
-        $since = ($last === null ? $now : (int) $last) - self::LAPSED_WINDOW_DAYS * 86400;
+        // Active at the last event (period end plus grace not yet passed), not at now, so a long outage does not
+        // age every subscription out of the check after the lapse job ran.
+        $since = ($last === null ? $now : (int) $last) - max(0, $this->graceDays) * 86400;
 
         return DB::table(SubscriptionStateHandler::TABLE)->where($key)
-            ->where(fn ($q) => $q->where('status', 'active')->orWhere('last_payment_at', '>=', $since))->exists();
+            ->where(fn ($q) => $q->where('status', 'active')->orWhere('period_end', '>=', $since))->exists();
     }
 
     private function now(): int
