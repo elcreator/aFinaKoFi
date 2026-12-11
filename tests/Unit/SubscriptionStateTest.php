@@ -207,3 +207,21 @@ it('lapses through the scheduled command and registers it', function () {
 
     expect($out)->toContain('1 subscriptions lapsed')->and(($this->row)()->status)->toBe('lapsed');
 });
+
+it('keeps a secret stored by a concurrent first payment instead of overwriting it', function () {
+    $other = 'concurrent-secret';
+    $fired = false;
+    DB::listen(function ($query) use (&$fired, $other) {
+        if ($fired || !str_contains($query->sql, 'afina_connections')) {
+            return;
+        }
+
+        $fired = true;
+        $this->repo->replaceCredentials($this->connection->id(), $this->repo->get($this->connection->id())->credentialsRevision(), [SubscriberKeys::SECRET => $other]);
+    });
+
+    $key = $this->keys->forEmail($this->connection, 'Race@Example.com');
+
+    expect($this->repo->credentials($this->connection->id())[SubscriberKeys::SECRET])->toBe($other)
+        ->and($key)->toBe(hash_hmac('sha256', 'race@example.com', $other));
+});

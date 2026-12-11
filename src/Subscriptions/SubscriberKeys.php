@@ -52,19 +52,26 @@ final class SubscriberKeys
 
     private function secret(Connection $connection, bool $create): ?string
     {
-        $stored = (string) ($this->connections->credentials($connection->id())[self::SECRET] ?? '');
+        $id = $connection->id();
 
-        if ($stored !== '' || !$create) {
-            return $stored === '' ? null : $stored;
+        // The revision is read before the credentials: any save after it makes replaceCredentials conflict,
+        // so a secret stored by a concurrent request is never overwritten.
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $revision = $this->connections->get($id)->credentialsRevision();
+            $stored = (string) ($this->connections->credentials($id)[self::SECRET] ?? '');
+
+            if ($stored !== '' || !$create) {
+                return $stored === '' ? null : $stored;
+            }
+
+            try {
+                $this->connections->replaceCredentials($id, $revision, [self::SECRET => bin2hex(random_bytes(32))]);
+            } catch (ConnectionException) {
+                // Credentials changed meanwhile: read them again.
+            }
         }
 
-        try {
-            $this->connections->replaceCredentials($connection->id(), $this->connections->get($connection->id())->credentialsRevision(), [self::SECRET => bin2hex(random_bytes(32))]);
-        } catch (ConnectionException) {
-            // A concurrent save changed the credentials: use the secret that may be there now.
-        }
-
-        $stored = (string) ($this->connections->credentials($connection->id())[self::SECRET] ?? '');
+        $stored = (string) ($this->connections->credentials($id)[self::SECRET] ?? '');
 
         return $stored !== '' ? $stored : throw new \RuntimeException('The subscriber secret could not be stored.');
     }
