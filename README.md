@@ -11,6 +11,7 @@ It needs aFina only: no sCommerce, no Finance layer.
 - Supports `live` and `test` environments, each with its own webhook address.
 
 - Receives Ko-fi webhooks through the aFina intake: checks the verification token, answers 200 once the delivery is recorded, takes a retried delivery once, and quarantines an authentic event of an unknown type instead of failing it (Ko-fi would keep retrying).
+- Keeps every accepted event, verification token removed, in `afina_kofi_events` (run the migrations after install). Events stay `pending` until an event handler processes them, so nothing received before the fact-building release is lost.
 - Ko-fi dashboard test sends go to the `test` environment only: a `live` connection refuses them, so test them on a `test` connection.
 
 Turning payments (donations, subscriptions, commissions, shop orders) into facts arrives in the next releases.

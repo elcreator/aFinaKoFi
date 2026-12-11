@@ -10,6 +10,7 @@ use Elcreator\aFina\Webhooks\WebhookRequest;
 use Elcreator\aFinaKoFi\aFinaKoFiServiceProvider;
 use Elcreator\aFinaKoFi\Webhooks\KofiEvent;
 use Elcreator\aFinaKoFi\Webhooks\KofiEventHandler;
+use Elcreator\aFinaKoFi\Webhooks\KofiEventStore;
 use Elcreator\aFinaKoFi\Webhooks\KofiWebhookProcessor;
 use Elcreator\aFinaKoFi\Webhooks\KofiWebhookVerifier;
 use Illuminate\Support\Facades\DB;
@@ -236,6 +237,103 @@ it('never keeps or reveals the token', function () {
         ->and($message)->not->toBe('')
         ->and($message)->not->toContain('guess')
         ->and($message)->not->toContain(KOFI_TEST_TOKEN);
+});
+
+/** An intake whose Ko-fi processor has the given handler (or none). */
+function kofiIntakeWith(Elcreator\aFina\Connections\ConnectionRepository $repo, KofiEventHandler|Closure|null $handler): ConnectorWebhookIntake
+{
+    $registry = new WebhookRegistry();
+    $registry->register('kofi', new KofiWebhookVerifier($repo), new KofiWebhookProcessor($handler));
+    $receipts = new WebhookReceipts();
+
+    return new ConnectorWebhookIntake($repo, $registry, $receipts, new SynchronousWebhookHandoff($registry, $receipts));
+}
+
+it('keeps an accepted event without a handler, token-free, and hands it over later exactly once', function () {
+    $intake = kofiIntakeWith($this->repo, null);
+    $publicId = $this->connection->publicId();
+
+    expect($intake->handle($publicId, kofiRequest(kofiLive()))->body)->toBe(['status' => 'accepted']);
+
+    $row = DB::table('afina_kofi_events')->first();
+
+    expect($row->status)->toBe('pending')
+        ->and($row->dedup_key)->toBe('msg:aaaaaaaa-0000-4000-8000-000000000001')
+        ->and($row->kofi_transaction_id)->toBe(KOFI_LIVE_TX)
+        ->and($row->environment)->toBe('live')
+        ->and($row->payload)->not->toContain(KOFI_TEST_TOKEN)
+        ->and(json_decode($row->payload, true)['amount'])->toBe(kofiLive()['amount']);
+
+    // A late handler takes the backlog; neither a second drain nor a redelivery repeats it.
+    $handler = new class implements KofiEventHandler {
+        public array $seen = [];
+
+        public function handle(Connection $connection, KofiEvent $event, string $environment): void
+        {
+            $this->seen[] = [$connection->id(), $event->dedupKey, $event->transactionId, $environment];
+        }
+    };
+    $store = new KofiEventStore();
+
+    expect($store->drain($handler, $this->repo))->toBe(1)
+        ->and($store->drain($handler, $this->repo))->toBe(0)
+        ->and(kofiIntakeWith($this->repo, $handler)->handle($publicId, kofiRequest(kofiLive()))->body)->toBe(['status' => 'duplicate'])
+        ->and($handler->seen)->toBe([[$this->connection->id(), 'msg:aaaaaaaa-0000-4000-8000-000000000001', KOFI_LIVE_TX, 'live']])
+        ->and(DB::table('afina_kofi_events')->value('status'))->toBe('processed');
+});
+
+it('keeps the event pending when the handler fails and processes it once on the retry', function () {
+    $handler = new class implements KofiEventHandler {
+        public int $calls = 0;
+
+        public int $done = 0;
+
+        public function handle(Connection $connection, KofiEvent $event, string $environment): void
+        {
+            if (++$this->calls === 1) {
+                throw new RuntimeException('down');
+            }
+
+            $this->done++;
+        }
+    };
+    $intake = kofiIntakeWith($this->repo, $handler);
+    $publicId = $this->connection->publicId();
+
+    expect($intake->handle($publicId, kofiRequest(kofiLive()))->status)->toBe(503)
+        ->and(DB::table('afina_kofi_events')->value('status'))->toBe('pending')
+        ->and($intake->handle($publicId, kofiRequest(kofiLive()))->status)->toBe(200)
+        ->and($intake->handle($publicId, kofiRequest(kofiLive()))->status)->toBe(200)
+        ->and($handler->done)->toBe(1)
+        ->and(DB::table('afina_kofi_events')->count())->toBe(1)
+        ->and(DB::table('afina_kofi_events')->value('status'))->toBe('processed');
+});
+
+it('passes deliveries to a handler bound after the provider registered', function () {
+    $this->app->singleton(WebhookRegistry::class);
+    $this->app->instance(\Elcreator\aFina\Connections\ConnectionRepository::class, $this->repo);
+
+    (new aFinaKoFiServiceProvider($this->app))->register();
+    $processor = $this->app->make(WebhookRegistry::class)->processor('kofi');
+    $verified = new \Elcreator\aFina\Webhooks\VerifiedWebhook('live', 'Donation', 'msg:x', null, true);
+    $body = kofiRequest(kofiLive())->rawBody;
+
+    $processor->process($this->connection, $verified, $body);
+    expect(DB::table('afina_kofi_events')->value('status'))->toBe('pending');
+
+    $handler = new class implements KofiEventHandler {
+        public int $calls = 0;
+
+        public function handle(Connection $connection, KofiEvent $event, string $environment): void
+        {
+            $this->calls++;
+        }
+    };
+    $this->app->instance(KofiEventHandler::class, $handler);
+    $processor->process($this->connection, $verified, $body);
+
+    expect($handler->calls)->toBe(1)
+        ->and(DB::table('afina_kofi_events')->value('status'))->toBe('processed');
 });
 
 it('registers the webhook intake when the kernel registry was resolved before the provider', function () {

@@ -8,13 +8,18 @@ use Elcreator\aFina\Webhooks\UnprocessableWebhookException;
 use Elcreator\aFina\Webhooks\VerifiedWebhook;
 
 /**
- * Hands an authentic delivery to the event handler. One that cannot be used is quarantined
- * (answered 200), because Ko-fi keeps retrying anything else.
+ * Keeps an authentic delivery (token removed) and hands it to the event handler when one is
+ * installed; without one it stays pending for KofiEventStore::drain(). One that cannot be used is
+ * quarantined (answered 200), because Ko-fi keeps retrying anything else.
  */
 final class KofiWebhookProcessor implements ConnectorWebhookProcessorInterface
 {
-    public function __construct(private ?KofiEventHandler $handler = null)
+    private KofiEventStore $store;
+
+    /** @param KofiEventHandler|\Closure(): ?KofiEventHandler|null $handler a closure is resolved per delivery */
+    public function __construct(private KofiEventHandler|\Closure|null $handler = null, ?KofiEventStore $store = null)
     {
+        $this->store = $store ?? new KofiEventStore();
     }
 
     public function process(Connection $connection, VerifiedWebhook $webhook, string $rawBody): void
@@ -25,6 +30,12 @@ final class KofiWebhookProcessor implements ConnectorWebhookProcessorInterface
             throw new UnprocessableWebhookException($event?->problem ?? 'malformed_body');
         }
 
-        $this->handler?->handle($connection, $event, $webhook->environment);
+        $this->store->keep($connection, $event, $webhook->environment);
+
+        $handler = $this->handler instanceof \Closure ? ($this->handler)() : $this->handler;
+
+        if ($handler !== null) {
+            $this->store->process($connection, (string) $event->dedupKey, $handler);
+        }
     }
 }

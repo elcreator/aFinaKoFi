@@ -7,6 +7,7 @@ use Elcreator\aFina\Connectors\ConnectorRegistry;
 use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
 use Elcreator\aFinaKoFi\Console\WebhookUrlCommand;
+use Elcreator\aFinaKoFi\Webhooks\KofiEventHandler;
 use Elcreator\aFinaKoFi\Webhooks\KofiWebhookProcessor;
 use Elcreator\aFinaKoFi\Webhooks\KofiWebhookVerifier;
 use EvolutionCMS\ServiceProvider;
@@ -52,7 +53,9 @@ class aFinaKoFiServiceProvider extends ServiceProvider
                 $registry->register(
                     KofiConnector::ID,
                     new KofiWebhookVerifier($this->app->make(ConnectionRepository::class)),
-                    new KofiWebhookProcessor(),
+                    // Resolved per delivery, so a handler bound by a later package is picked up.
+                    new KofiWebhookProcessor(fn (): ?KofiEventHandler => $this->app->bound(KofiEventHandler::class)
+                        ? $this->app->make(KofiEventHandler::class) : null),
                 );
             }
         };
@@ -67,6 +70,7 @@ class aFinaKoFiServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
+        $this->loadMigrationsFrom(dirname(__DIR__) . '/database/migrations');
 
         $this->commands([WebhookUrlCommand::class]);
     }
