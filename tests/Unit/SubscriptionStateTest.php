@@ -242,3 +242,14 @@ it('warns about silence with the default settings after the lapse job ran', func
         ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now))->silent($this->connection))->toBeTrue()
         ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => KOFI_T0 + 400 * KOFI_DAY))->silent($this->connection))->toBeFalse();
 });
+
+it('counts a Ko-fi transaction once even when a replay carries another message id and email', function () {
+    $first = kofiPaidAt(KOFI_T0, ['kofi_transaction_id' => 'same-tx']);
+    $replay = kofiPaidAt(KOFI_T0, ['kofi_transaction_id' => 'same-tx', 'email' => 'other@example.com']);
+    ($this->pay)($first);
+    ($this->pay)($replay);
+
+    expect(DB::table('kofi_subscriptions')->count())->toBe(1)
+        ->and(($this->announced)())->toHaveCount(1)
+        ->and(json_encode(DB::table('kofi_applied_transactions')->get()))->not->toContain('example.com');
+});

@@ -23,6 +23,7 @@ final class SubscriptionStateHandler implements KofiEventHandler
 {
     public const TABLE = 'kofi_subscriptions';
     public const ACTIVITY_TABLE = 'kofi_activity';
+    public const APPLIED_TABLE = 'kofi_applied_transactions';
     public const EVENT_TYPE = 'SupportStatusChanged';
     public const DEFAULT_GRACE_DAYS = 3;
 
@@ -67,10 +68,23 @@ final class SubscriptionStateHandler implements KofiEventHandler
             $email = $event->data['email'] ?? null;
 
             if ($event->family === 'subscription' && ($event->data['is_subscription_payment'] ?? false) === true
-                && is_string($email) && SubscriberKeys::normalise($email) !== '') {
+                && is_string($email) && SubscriberKeys::normalise($email) !== ''
+                && $this->firstTime($connection->id(), $environment, $event)) {
                 $this->apply($connection, $environment, $this->keys->forEmail($connection, $email), $event);
             }
         });
+    }
+
+    /** A transaction id counts once, whatever message id or email a redelivery carries. Test sends share one id. */
+    private function firstTime(string $connectionId, string $environment, KofiEvent $event): bool
+    {
+        if ($event->test || $event->transactionId === null) {
+            return true;
+        }
+
+        return DB::table(self::APPLIED_TABLE)->insertOrIgnore([
+            'connection_id' => $connectionId, 'environment' => $environment, 'transaction_id' => $event->transactionId,
+        ]) > 0;
     }
 
     private function now(): int
