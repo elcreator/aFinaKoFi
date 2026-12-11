@@ -268,6 +268,35 @@ it('never relinks an erased subscriber when the retention scrub reaches their ot
         ->and($data->count(null, $renewalTx))->toBe(1); // the scrubbed renewal event only, never the new subscription
 })->with(['linked' => false, 'legacy' => true]);
 
+it('does not relink a subscriber erased right after the retention scrub looked for the erasure', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);
+    $store = new KofiEventStore(null, $this->keys);
+
+    foreach ([$jo, $joRenewal] as $event) {
+        ($this->pay)($event);
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    DB::table('kofi_applied_transactions')->update(['subscriber_key' => null]); // counted before the link existed
+    DB::table('afina_kofi_events')->where('message_id', $joRenewal->data['message_id'])->update(['status' => 'processed']);
+    $erased = false;
+
+    // The erasure lands between the scrub's first look at the erased digests and its next statement.
+    DB::listen(function ($query) use (&$erased, $jo) {
+        if (!$erased && str_contains($query->sql, 'kofi_erased_subscribers')) {
+            $erased = true;
+            (new KofiSubjectData($this->keys))->erase(null, [$jo->data['kofi_transaction_id']], 'admin', 'request');
+        }
+    });
+
+    $store->scrubProcessed(new DateTimeImmutable('+1 day'));
+
+    expect($erased)->toBeTrue()
+        ->and(DB::table('kofi_subscriptions')->count())->toBe(0)
+        ->and(DB::table('kofi_applied_transactions')->whereNotNull('subscriber_key')->count())->toBe(0);
+});
+
 it('leaves an older transaction unlinked when its deliveries carry different emails', function () {
     $first = kofiPaidAt(KOFI_T0, ['message_id' => 'tx-msg-a', 'kofi_transaction_id' => 'tx-shared']);
     $second = kofiPaidAt(KOFI_T0, ['message_id' => 'tx-msg-b', 'kofi_transaction_id' => 'tx-shared', 'email' => 'al@example.com']);

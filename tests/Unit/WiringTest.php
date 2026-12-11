@@ -190,6 +190,10 @@ it('keeps the subscriber link of an older counted transaction when the scheduled
     kofiKeep($this->connection, 'link', 'tx-link');
     $key = (new Elcreator\aFinaKoFi\Subscriptions\SubscriberKeys($this->repo))->forEmail($this->connection, 'jo.example@example.com');
     DB::table('kofi_applied_transactions')->insert(['connection_id' => $this->connection->id(), 'environment' => 'live', 'transaction_id' => 'tx-link']);
+    DB::table('kofi_subscriptions')->insert([
+        'connection_id' => $this->connection->id(), 'environment' => 'live', 'subscriber_key' => $key, 'subscription_id' => 'sub-link',
+        'first_payment_at' => 1, 'last_payment_at' => 1, 'period_end' => 2, 'status' => 'active',
+    ]);
     DB::table('afina_kofi_events')->update(['status' => 'processed', 'received_at' => Carbon::now()->subDays(31)]);
 
     expect(kofiRun(new ScrubEventsCommand()))->toContain('scrubbed 1 events')

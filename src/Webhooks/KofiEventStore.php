@@ -236,7 +236,7 @@ final class KofiEventStore
 
     /**
      * Fills the subscriber key of a counted transaction from before the key was stored, while the email is
-     * still there to compute it. Never creates a connection secret. Which delivery was counted is not recorded, so
+     * still there to compute it, and only while that subscription state exists. Never creates a connection secret. Which delivery was counted is not recorded, so
      * the key is filled only when every delivery of the transaction carries the same email and none lost it already.
      *
      * @param array<string, mixed> $payload
@@ -276,13 +276,22 @@ final class KofiEventStore
             return; // a deleted connection took its secret
         }
 
-        $erased = $key !== null && DB::table(SubscriptionStateHandler::ERASED_TABLE)->where([
-            'connection_id' => $row->connection_id, 'environment' => $row->environment, 'key_digest' => SubscriberKeys::digest($key),
-        ])->exists();
-
-        if ($key !== null && !$erased) {
-            $applied()->update(['subscriber_key' => $key]);
+        if ($key === null) {
+            return;
         }
+
+        $scope = ['connection_id' => $row->connection_id, 'environment' => $row->environment];
+
+        // An erasure deletes the subscription row before it clears links and stores the digest: locking that row
+        // waits out an erasure in flight, and the digest is re-checked in the same statement that links.
+        DB::transaction(function () use ($applied, $scope, $key): void {
+            if (!DB::table(SubscriptionStateHandler::TABLE)->where($scope + ['subscriber_key' => $key])->lockForUpdate()->exists()) {
+                return;
+            }
+
+            $applied()->whereNotExists(fn ($erased) => $erased->selectRaw('1')->from(SubscriptionStateHandler::ERASED_TABLE)
+                ->where($scope + ['key_digest' => SubscriberKeys::digest($key)]))->update(['subscriber_key' => $key]);
+        });
     }
 
     /** @return array{pending: int, retrying: int, quarantined: int} pending = due now; retrying = waiting out a pause */
