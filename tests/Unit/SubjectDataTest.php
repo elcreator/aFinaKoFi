@@ -81,6 +81,21 @@ it('erases only with force, scrubs personal fields in place and keeps the paymen
         ->and($handler->seen)->toBe(['s-1' => null, 's-2' => 'other@example.com']);
 });
 
+it('scrubs unknown fields inside retained shop items', function () {
+    $event = KofiEvent::fromPayload(kofiFixture('shop-order', [
+        'message_id' => 's-9', 'kofi_transaction_id' => 'tx-s-9',
+        'shop_items' => [['direct_link_code' => 'abc', 'quantity' => 2, 'buyer_note' => 'Secret Person', 'extra' => ['name' => 'Nested Name']]],
+    ]));
+    $this->store->keep($this->connection, $event, 'live');
+
+    ($this->ask)('erase', false, ['actor' => 'admin', 'reason' => 'request']);
+
+    $payload = DB::table('afina_kofi_events')->where('message_id', 's-9')->value('payload');
+
+    expect($payload)->not->toContain('Secret Person')->not->toContain('Nested Name')
+        ->and(json_decode($payload, true)['shop_items'])->toBe([['direct_link_code' => 'abc', 'quantity' => 2]]);
+});
+
 it('refuses an erase without actor and reason, and shares export and erase only when the owner allows it', function () {
     expect(($this->ask)('erase', false)[0])->toMatchArray(['error' => 'listener_failed', 'exception' => InvalidArgumentException::class]);
 
