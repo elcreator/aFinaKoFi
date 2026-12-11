@@ -388,3 +388,37 @@ it('drains past pending events of removed connections instead of stalling on the
         ->and($handler->seen)->toBe(['v-1'])
         ->and(DB::table('afina_kofi_events')->where('status', 'pending')->count())->toBe(3);
 });
+
+it('keeps a token-free copy of a quarantined event that a drain leaves alone and that does not shadow a valid one', function () {
+    $intake = kofiIntakeWith($this->repo, null);
+    $publicId = $this->connection->publicId();
+    $unknown = kofiLive(override: ['type' => 'Gift Card', 'message_id' => 'q-1']);
+
+    expect($intake->handle($publicId, kofiRequest($unknown))->status)->toBe(200)
+        ->and($intake->handle($publicId, kofiRequest(kofiLive(override: ['message_id' => null])))->status)->toBe(200)
+        ->and($intake->handle($publicId, kofiRequest($unknown))->status)->toBe(200);
+
+    $rows = DB::table('afina_kofi_events')->orderBy('id')->get();
+
+    expect($rows)->toHaveCount(2)
+        ->and($rows->pluck('status')->unique()->all())->toBe(['quarantined'])
+        ->and($rows->pluck('payload')->implode(''))->not->toContain(KOFI_TEST_TOKEN)
+        ->and(json_decode($rows[0]->payload, true)['type'])->toBe('Gift Card')
+        ->and($rows[0]->message_id)->toBe('q-1')
+        ->and($rows[1]->message_id)->toBe('');
+
+    // A valid event under the same message id is still kept and processed (the kernel dedups such a delivery first).
+    $handler = new class implements KofiEventHandler {
+        public array $seen = [];
+
+        public function handle(Connection $connection, KofiEvent $event, string $environment): void
+        {
+            $this->seen[] = $event->messageId;
+        }
+    };
+    (new KofiEventStore())->keep($this->connection, KofiEvent::fromPayload(kofiLive(override: ['message_id' => 'q-1'])), 'live');
+
+    expect((new KofiEventStore())->drain($handler, $this->repo))->toBe(1)
+        ->and($handler->seen)->toBe(['q-1'])
+        ->and(DB::table('afina_kofi_events')->where('status', 'quarantined')->count())->toBe(2);
+});

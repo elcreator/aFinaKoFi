@@ -24,7 +24,7 @@ return new class extends Migration {
             $table->string('message_id', 100);
             $table->string('kofi_transaction_id', 100);
             $table->longText('payload');
-            $table->string('status', 16); // pending|processed
+            $table->string('status', 16); // pending|processed|quarantined
             $table->timestamp('received_at', 3);
             $table->timestamp('processed_at', 3)->nullable();
             $table->timestamps(3);

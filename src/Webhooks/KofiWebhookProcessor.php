@@ -10,7 +10,7 @@ use Elcreator\aFina\Webhooks\VerifiedWebhook;
 /**
  * Keeps an authentic delivery (token removed) and hands it to the event handler when one is
  * installed; without one it stays pending for KofiEventStore::drain(). One that cannot be used is
- * quarantined (answered 200), because Ko-fi keeps retrying anything else.
+ * kept and quarantined (answered 200), because Ko-fi keeps retrying anything else.
  */
 final class KofiWebhookProcessor implements ConnectorWebhookProcessorInterface
 {
@@ -26,8 +26,14 @@ final class KofiWebhookProcessor implements ConnectorWebhookProcessorInterface
     {
         $event = KofiEvent::parse($rawBody);
 
-        if ($event === null || $event->problem !== null) {
-            throw new UnprocessableWebhookException($event?->problem ?? 'malformed_body');
+        if ($event === null) {
+            throw new UnprocessableWebhookException('malformed_body');
+        }
+
+        if ($event->problem !== null) {
+            $this->store->quarantine($connection, $event, $webhook->environment);
+
+            throw new UnprocessableWebhookException($event->problem);
         }
 
         $this->store->keep($connection, $event, $webhook->environment);
