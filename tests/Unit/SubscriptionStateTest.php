@@ -295,6 +295,26 @@ it('erases the email of the subscriber\'s other events so they never reach a lat
         ->and(DB::table('kofi_subscriptions')->count())->toBe(2);
 });
 
+it('counts and exports the subscriber\'s other events that the same erasure scrubs', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);
+    $store = new KofiEventStore(null, $this->keys);
+
+    foreach ([$jo, $joRenewal, kofiPaidAt(KOFI_T0, ['email' => 'al@example.com'])] as $event) {
+        ($this->pay)($event);
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    $data = new KofiSubjectData($this->keys);
+    $tx = [$jo->data['kofi_transaction_id']];
+    $exported = $data->export(null, $tx);
+
+    expect($data->count(null, $tx))->toBe(3)
+        ->and(array_column(array_column($exported, 'payload'), 'kofi_transaction_id'))
+        ->toBe([$jo->data['kofi_transaction_id'], $joRenewal->data['kofi_transaction_id']])
+        ->and($data->erase(null, $tx, 'admin', 'request'))->toBe(3);
+});
+
 it('rolls a failed erasure back so a retry by transaction id still finds the subscription', function () {
     $jo = kofiPaidAt(KOFI_T0);
     $joRenewal = kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY);

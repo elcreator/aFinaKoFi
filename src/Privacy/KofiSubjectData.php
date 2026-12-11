@@ -36,9 +36,9 @@ final class KofiSubjectData
     /** @param list<string> $externalIds */
     public function count(?string $email, array $externalIds): int
     {
-        $rows = $this->rows($email, $externalIds);
+        [$events, $subscriptions] = $this->resolve($email, $externalIds);
 
-        return count($rows) + count($this->subscriptions($email, $externalIds, $rows));
+        return count($events) + count($subscriptions);
     }
 
     /**
@@ -47,12 +47,12 @@ final class KofiSubjectData
      */
     public function export(?string $email, array $externalIds): array
     {
-        $rows = $this->rows($email, $externalIds);
+        [$rows, $subscriptions] = $this->resolve($email, $externalIds);
         $subscriptions = array_map(static fn (object $row): array => [
             'connection_id' => $row->connection_id, 'environment' => $row->environment, 'type' => 'subscription_state',
             'status' => $row->status, 'tier_name' => $row->tier_name,
             'first_payment_at' => (int) $row->first_payment_at, 'last_payment_at' => (int) $row->last_payment_at,
-        ], $this->subscriptions($email, $externalIds, $rows));
+        ], $subscriptions);
 
         return array_merge(array_map(static fn (object $row): array => [
             'connection_id' => $row->connection_id, 'environment' => $row->environment, 'type' => $row->type,
@@ -74,11 +74,9 @@ final class KofiSubjectData
             $count = 0;
             $now = Carbon::now();
 
-            $rows = $this->rows($email, $externalIds);
+            [$events, $subscriptions] = $this->resolve($email, $externalIds);
 
-            // Subscriber keys are HMACs of the email: found by recomputing them per connection or through the
-            // transaction link, then deleted. Resolved before the scrub below removes the emails a transaction-id match carries.
-            foreach ($this->subscriptions($email, $externalIds, $rows) as $row) {
+            foreach ($subscriptions as $row) {
                 $count += DB::table(SubscriptionStateHandler::TABLE)->where('id', $row->id)->delete();
 
                 // The applied rows stay as the replay guard; only their tie to the subscriber goes.
@@ -90,11 +88,9 @@ final class KofiSubjectData
                     'connection_id' => $row->connection_id, 'environment' => $row->environment,
                     'key_digest' => SubscriberKeys::digest((string) $row->subscriber_key),
                 ]);
-
-                $erasedKeys[$row->connection_id][$row->subscriber_key] = true;
             }
 
-            foreach ($this->eventsOf($erasedKeys ?? [], $rows) as $row) {
+            foreach ($events as $row) {
                 $payload = self::minimise(json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR));
 
                 $count += DB::table(self::TABLE)->where('id', $row->id)->whereNull('erased_at')->update([
@@ -133,6 +129,27 @@ final class KofiSubjectData
         $email = $email === null ? '' : strtolower(trim($email));
 
         return $email === '' ? null : $email;
+    }
+
+    /**
+     * What a request covers, the same for count, export and erase: the subject's events plus the other events of
+     * its subscribers, and those subscriptions. Subscriber keys are HMACs of the email, found by recomputing them
+     * per connection or through the transaction link, so they are resolved before an erasure scrubs any email.
+     *
+     * @param list<string> $externalIds
+     * @return array{0: list<object>, 1: list<object>} events, subscriptions
+     */
+    private function resolve(?string $email, array $externalIds): array
+    {
+        $rows = $this->rows($email, $externalIds);
+        $subscriptions = $this->subscriptions($email, $externalIds, $rows);
+        $keys = [];
+
+        foreach ($subscriptions as $subscription) {
+            $keys[$subscription->connection_id][$subscription->subscriber_key] = true;
+        }
+
+        return [$this->eventsOf($keys, $rows), $subscriptions];
     }
 
     /**
@@ -204,14 +221,14 @@ final class KofiSubjectData
     }
 
     /**
-     * The subject's events plus the not yet erased events of the erased subscribers: an email left on one
+     * The subject's events plus the not yet erased events of its subscribers: an email left on one
      * would recompute the same key and reach a later subscription of that person.
      *
-     * @param array<string, array<string, true>> $erasedKeys subscriber keys by connection id
+     * @param array<string, array<string, true>> $subscriberKeys subscriber keys by connection id
      * @param list<object> $rows
      * @return list<object>
      */
-    private function eventsOf(array $erasedKeys, array $rows): array
+    private function eventsOf(array $subscriberKeys, array $rows): array
     {
         $found = [];
 
@@ -219,7 +236,7 @@ final class KofiSubjectData
             $found[$row->id] = $row;
         }
 
-        foreach ($erasedKeys as $connectionId => $keys) {
+        foreach ($subscriberKeys as $connectionId => $keys) {
             try {
                 $connection = $this->keys?->connection((string) $connectionId);
             } catch (\Elcreator\aFina\Connections\ConnectionException) {
