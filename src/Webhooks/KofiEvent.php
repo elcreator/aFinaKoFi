@@ -57,13 +57,9 @@ final readonly class KofiEvent
         $transactionId = $id($payload['kofi_transaction_id'] ?? null);
         $test = $transactionId === self::TEST_TRANSACTION_ID;
 
-        // A retry keeps message_id and the transaction, so a live payment is keyed on its transaction
-        // (also catching a resend under a new message_id). Test sends all share one transaction id.
-        $key = match (true) {
-            $transactionId !== null && !$test => 'tx:' . $transactionId,
-            $messageId !== null => 'msg:' . $messageId,
-            default => null,
-        };
+        // Ko-fi retries an unanswered delivery under the same message_id (docs), so that is the key.
+        // The transaction id is kept as data; test sends all share one.
+        $key = $messageId === null ? null : 'msg:' . $messageId;
 
         $problem = match (true) {
             !isset(self::TYPES[$type]) => 'unknown_type',

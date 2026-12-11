@@ -69,7 +69,7 @@ it('accepts a delivery with the right token after a durable receipt', function (
         ->and($receipt->state)->toBe('processed')
         ->and($receipt->environment)->toBe('live')
         ->and($receipt->event_type)->toBe('Donation')
-        ->and($this->handled)->toBe([['donation', 'tx:' . KOFI_LIVE_TX, 'live']]);
+        ->and($this->handled)->toBe([['donation', 'msg:aaaaaaaa-0000-4000-8000-000000000001', 'live']]);
 });
 
 it('refuses a wrong, missing, empty or non-string token and a connection without a token, with no receipt', function () {
@@ -140,24 +140,25 @@ it('maps Tip and Donation to donation and accepts Commission', function () {
     foreach (['Tip' => 'a', 'Donation' => 'b', 'Commission' => 'c'] as $type => $suffix) {
         $tx = '5c2a7f10-9d3e-4b8a-a1f2-3e4d5c6b7a8' . $suffix;
 
-        expect(($this->send)(kofiRequest(kofiLive(override: ['type' => $type, 'kofi_transaction_id' => $tx])))->status)->toBe(200);
+        expect(($this->send)(kofiRequest(kofiLive(override: ['type' => $type, 'kofi_transaction_id' => $tx, 'message_id' => 'm-' . $suffix])))->status)->toBe(200);
     }
 
     expect(array_column($this->handled, 0))->toBe(['donation', 'donation', 'commission']);
 });
 
-it('takes a repeat of the same message once', function () {
+it('takes a repeat of the same message once, keyed on message_id rather than the transaction', function () {
     $first = ($this->send)(kofiRequest(kofiLive()));
     $repeat = ($this->send)(kofiRequest(kofiLive()));
-    $sameTransaction = ($this->send)(kofiRequest(kofiLive(override: ['message_id' => 'aaaaaaaa-0000-4000-8000-000000000099', 'timestamp' => '2026-12-11T02:07:00Z'])));
+    $retried = ($this->send)(kofiRequest(kofiLive(override: ['kofi_transaction_id' => '5c2a7f10-9d3e-4b8a-a1f2-3e4d5c6b7a99'])));
+    $newMessage = ($this->send)(kofiRequest(kofiLive(override: ['message_id' => 'aaaaaaaa-0000-4000-8000-000000000099', 'timestamp' => '2026-12-11T02:07:00Z'])));
 
     expect($first->body)->toBe(['status' => 'accepted'])
         ->and($repeat->status)->toBe(200)
         ->and($repeat->body)->toBe(['status' => 'duplicate'])
-        ->and($sameTransaction->status)->toBe(200)
-        ->and($sameTransaction->body)->toBe(['status' => 'duplicate'])
-        ->and(($this->receipts)()->count())->toBe(1)
-        ->and($this->handled)->toHaveCount(1);
+        ->and($retried->body)->toBe(['status' => 'duplicate'])
+        ->and($newMessage->body)->toBe(['status' => 'accepted'])
+        ->and(($this->receipts)()->count())->toBe(2)
+        ->and(array_column($this->handled, 1))->toBe(['msg:aaaaaaaa-0000-4000-8000-000000000001', 'msg:aaaaaaaa-0000-4000-8000-000000000099']);
 });
 
 it('takes a repeated test send once', function () {
@@ -171,15 +172,13 @@ it('takes a repeated test send once', function () {
 
 it('answers 200 and quarantines an authentic but unknown or incomplete event', function () {
     $cases = [
-        'unknown_type' => kofiLive(override: ['type' => 'Gift Card']),
-        'missing_transaction_id' => kofiLive(override: ['kofi_transaction_id' => null]),
-        'missing_message_id' => kofiFixture(override: ['message_id' => null]),
+        'unknown_type' => kofiLive(override: ['type' => 'Gift Card', 'message_id' => 'q-1']),
+        'missing_transaction_id' => kofiLive(override: ['kofi_transaction_id' => null, 'message_id' => 'q-2']),
+        'missing_message_id' => kofiLive(override: ['message_id' => null]),
     ];
-    $sandbox = kofiConnection($this->repo, 'test');
-
     expect(($this->send)(kofiRequest($cases['unknown_type']))->status)->toBe(200)
         ->and(($this->send)(kofiRequest($cases['missing_transaction_id']))->status)->toBe(200)
-        ->and(($this->send)(kofiRequest($cases['missing_message_id']), $sandbox)->status)->toBe(200);
+        ->and(($this->send)(kofiRequest($cases['missing_message_id']))->status)->toBe(200);
 
     $rows = ($this->receipts)();
 
@@ -190,11 +189,15 @@ it('answers 200 and quarantines an authentic but unknown or incomplete event', f
 });
 
 it('tolerates extra and missing fields and never passes the token on', function () {
-    $event = KofiEvent::fromPayload(['verification_token' => KOFI_TEST_TOKEN, 'type' => 'Tip', 'kofi_transaction_id' => KOFI_LIVE_TX, 'surprise' => 1]);
+    $event = KofiEvent::fromPayload(['verification_token' => KOFI_TEST_TOKEN, 'type' => 'Tip', 'kofi_transaction_id' => KOFI_LIVE_TX, 'message_id' => 'm-1', 'surprise' => 1]);
+    $noMessage = KofiEvent::fromPayload(['type' => 'Tip', 'kofi_transaction_id' => KOFI_LIVE_TX]);
 
     expect($event->problem)->toBeNull()
         ->and($event->family)->toBe('donation')
-        ->and($event->messageId)->toBeNull()
+        ->and($event->dedupKey)->toBe('msg:m-1')
+        ->and($event->transactionId)->toBe(KOFI_LIVE_TX)
+        ->and($noMessage->dedupKey)->toBeNull()
+        ->and($noMessage->problem)->toBe('missing_message_id')
         ->and($event->test)->toBeFalse()
         ->and($event->data)->not->toHaveKey('verification_token')
         ->and($event->data['surprise'])->toBe(1);
@@ -218,7 +221,7 @@ it('rejects ids that are not short printable strings', function () {
 
 it('never keeps or reveals the token', function () {
     ($this->send)(kofiRequest(kofiLive()));
-    ($this->send)(kofiRequest(kofiLive(override: ['type' => 'Gift Card', 'kofi_transaction_id' => 'other-tx'])));
+    ($this->send)(kofiRequest(kofiLive(override: ['type' => 'Gift Card', 'kofi_transaction_id' => 'other-tx', 'message_id' => 'other-msg'])));
 
     $verifier = new KofiWebhookVerifier($this->repo);
 
