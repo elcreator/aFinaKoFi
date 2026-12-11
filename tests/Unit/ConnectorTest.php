@@ -251,6 +251,17 @@ it('puts the webhook URL into the ready message', function () {
         ->and($report['message'])->toContain($connector->webhookUrl($connection));
 });
 
+it('puts the webhook URL into a failing message too', function () {
+    $repo = kofiRepository();
+    $connector = new KofiConnector($repo, fn () => 'https://site.example.test');
+    $connection = kofiConnection($repo);
+    $report = $connector->health($connection);
+
+    expect($report['ok'])->toBeFalse()
+        ->and($report['message'])->toContain('health_intake_missing')
+        ->and($report['message'])->toContain($connector->webhookUrl($connection));
+});
+
 it('is not ready while no kofi webhook verifier is registered, and turns ready once it is', function () {
     $repo = kofiRepository();
     $registry = new \Elcreator\aFina\Webhooks\WebhookRegistry();

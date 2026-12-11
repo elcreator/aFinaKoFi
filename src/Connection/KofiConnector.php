@@ -135,11 +135,12 @@ final class KofiConnector implements ConnectorInterface
         $checks['webhook_url'] = $webhookUrl;
         $checks['page_url'] = $pageUrl;
 
+        // The URL goes into every message: the connections page shows only the message, and the
+        // address is needed to finish setup even while a check still fails.
         return [
             'ok' => $failures === [],
-            'message' => $failures === []
-                ? self::translate('aFinaKoFi::global.health_ok') . ' ' . self::translate('aFinaKoFi::global.webhook_url_help') . ' ' . $webhookUrl
-                : self::translate($failures[0]),
+            'message' => self::translate($failures === [] ? 'aFinaKoFi::global.health_ok' : $failures[0])
+                . ' ' . self::translate('aFinaKoFi::global.webhook_url_help') . ' ' . $webhookUrl,
             'webhook_url' => $webhookUrl,
             'page_url' => $pageUrl,
             'checks' => $checks,
