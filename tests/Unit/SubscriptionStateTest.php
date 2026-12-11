@@ -212,7 +212,7 @@ it('keeps a secret stored by a concurrent first payment instead of overwriting i
     $other = 'concurrent-secret';
     $fired = false;
     DB::listen(function ($query) use (&$fired, $other) {
-        if ($fired || !str_contains($query->sql, 'afina_connections')) {
+        if ($fired || !str_contains($query->sql, 'select "credentials" from "afina_connections"')) {
             return;
         }
 
