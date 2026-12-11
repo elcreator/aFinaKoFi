@@ -207,6 +207,13 @@ it('rejects ids that are not short printable strings', function () {
         ->and($event->messageId)->toBeNull()
         ->and($event->dedupKey)->toBeNull()
         ->and($event->problem)->toBe('missing_transaction_id');
+
+    $trailing = KofiEvent::fromPayload(['type' => "Tip\n", 'kofi_transaction_id' => KofiEvent::TEST_TRANSACTION_ID . "\n", 'message_id' => 'm-1']);
+
+    expect($trailing->transactionId)->toBeNull()
+        ->and($trailing->test)->toBeFalse()
+        ->and($trailing->type)->toBe('')
+        ->and($trailing->problem)->toBe('unknown_type');
 });
 
 it('never keeps or reveals the token', function () {
@@ -226,6 +233,16 @@ it('never keeps or reveals the token', function () {
         ->and($message)->not->toBe('')
         ->and($message)->not->toContain('guess')
         ->and($message)->not->toContain(KOFI_TEST_TOKEN);
+});
+
+it('registers the webhook intake when the kernel registry was resolved before the provider', function () {
+    $this->app->singleton(WebhookRegistry::class);
+    $this->app->instance(\Elcreator\aFina\Connections\ConnectionRepository::class, $this->repo);
+    $registry = $this->app->make(WebhookRegistry::class);
+
+    (new aFinaKoFiServiceProvider($this->app))->register();
+
+    expect($registry->verifier('kofi'))->toBeInstanceOf(KofiWebhookVerifier::class);
 });
 
 it('registers the webhook intake with the kernel, and not when disabled', function () {

@@ -51,8 +51,8 @@ final readonly class KofiEvent
     {
         unset($payload['verification_token']);
 
-        $type = is_string($payload['type'] ?? null) && preg_match('/^[A-Za-z ]{1,64}$/', $payload['type']) === 1 ? $payload['type'] : '';
-        $id = static fn (mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9._-]{1,100}$/', $v) === 1 ? $v : null;
+        $type = is_string($payload['type'] ?? null) && preg_match('/^[A-Za-z ]{1,64}\z/', $payload['type']) === 1 ? $payload['type'] : '';
+        $id = static fn (mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9._-]{1,100}\z/', $v) === 1 ? $v : null;
         $messageId = $id($payload['message_id'] ?? null);
         $transactionId = $id($payload['kofi_transaction_id'] ?? null);
         $test = $transactionId === self::TEST_TRANSACTION_ID;
