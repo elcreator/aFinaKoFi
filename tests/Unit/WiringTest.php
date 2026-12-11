@@ -87,7 +87,7 @@ it('installs no handler without the kernel fact registry and publisher', functio
 });
 
 it('installs no handler while the package is disabled', function () {
-    $this->app->make('config')->set('cms.settings.aFinaKoFi.enable', false);
+    $this->app->make('config')->set('cms.settings.aFinaKoFi.enabled', false);
     $provider = new aFinaKoFiServiceProvider($this->app);
     $provider->register();
     $provider->boot();
@@ -200,4 +200,28 @@ it('shows pending and quarantined events in health as advice', function () {
         ->and($report['checks']['events_quarantined'])->toBe(1)
         ->and($report['message'])->toContain('1 Ko-fi event(s) could not be processed')
         ->and($report['message'])->toContain('1 Ko-fi event(s) are waiting');
+});
+
+it('registers nothing but the subject listener while disabled, and everything while enabled', function () {
+    $run = function (bool $enabled): array {
+        $app = kofiBoot();
+        $app->instance('events', new Illuminate\Events\Dispatcher($app));
+        $app->make('config')->set('cms.settings.aFinaKoFi.enabled', $enabled);
+        KofiTestCore::$snippets = [];
+        $provider = new aFinaKoFiServiceProvider($app);
+        $provider->register();
+        $provider->boot();
+
+        return [
+            'listeners' => $app->make('events')->hasListeners(\Elcreator\aFinaKoFi\Privacy\SubjectListener::EVENT),
+            'snippets' => array_keys(KofiTestCore::$snippets),
+        ];
+    };
+
+    $off = $run(false);
+    $on = $run(true);
+
+    expect($off['listeners'])->toBeTrue()
+        ->and($off['snippets'])->toBe([])
+        ->and($on['snippets'])->toBe(['kofiButton']);
 });

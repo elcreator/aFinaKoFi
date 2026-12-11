@@ -420,7 +420,7 @@ it('registers the webhook intake with the kernel, and not when disabled', functi
         ->and($this->app->make(WebhookRegistry::class)->processor('kofi'))->toBeInstanceOf(KofiWebhookProcessor::class);
 
     $disabled = kofiBoot();
-    $disabled['config']->set('cms.settings.aFinaKoFi.enable', false);
+    $disabled['config']->set('cms.settings.aFinaKoFi.enabled', false);
     $disabled->singleton(WebhookRegistry::class);
 
     (new aFinaKoFiServiceProvider($disabled))->register();

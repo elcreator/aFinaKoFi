@@ -46,7 +46,7 @@ class aFinaKoFiServiceProvider extends ServiceProvider
             $this->app->make('events')->listen(SubjectListener::EVENT, new SubjectListener(static fn (): KofiSubjectData => new KofiSubjectData()));
         }
 
-        if (!$this->app->make('config')->get('cms.settings.' . self::NAME . '.enable', true)) {
+        if (!$this->enabled()) {
             return;
         }
 
@@ -88,21 +88,29 @@ class aFinaKoFiServiceProvider extends ServiceProvider
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
         $this->loadMigrationsFrom(dirname(__DIR__) . '/database/migrations');
 
+        // Everything below is switched off with the package; the subject listener stays (see register()).
+        if (!$this->enabled()) {
+            return;
+        }
+
         $this->commands([WebhookUrlCommand::class, DrainEventsCommand::class, ScrubEventsCommand::class]);
         $this->registerSnippets();
 
-        if ($this->app->make('config')->get('cms.settings.' . self::NAME . '.enable', true)) {
-            // Payment facts, once every provider has registered; a handler a site bound itself wins.
-            if (!$this->app->bound(KofiEventHandler::class) && $this->app->bound(CanonicalFactRegistry::class) && $this->app->bound(EventPublisher::class)) {
-                $this->app->singleton(KofiEventHandler::class, static fn ($app) => new PaymentFactHandler(
-                    $app->make(CanonicalFactRegistry::class),
-                    $app->make(EventPublisher::class),
-                ));
-            }
-
-            Schedules::everyMinute($this->app, 'afinakofi:drain');
-            Schedules::every($this->app, 'afinakofi:scrub-events', 60);
+        // Payment facts, once every provider has registered; a handler a site bound itself wins.
+        if (!$this->app->bound(KofiEventHandler::class) && $this->app->bound(CanonicalFactRegistry::class) && $this->app->bound(EventPublisher::class)) {
+            $this->app->singleton(KofiEventHandler::class, static fn ($app) => new PaymentFactHandler(
+                $app->make(CanonicalFactRegistry::class),
+                $app->make(EventPublisher::class),
+            ));
         }
+
+        Schedules::everyMinute($this->app, 'afinakofi:drain');
+        Schedules::every($this->app, 'afinakofi:scrub-events', 60);
+    }
+
+    private function enabled(): bool
+    {
+        return (bool) $this->app->make('config')->get('cms.settings.' . self::NAME . '.enabled', true);
     }
 
     /**

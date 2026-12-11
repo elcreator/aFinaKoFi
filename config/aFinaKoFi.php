@@ -7,7 +7,7 @@
  * The verification token never belongs here: it is stored encrypted with the connection.
  */
 return [
-    'enable' => (bool) env('AFINAKOFI_ENABLE', true),
+    'enabled' => (bool) env('AFINAKOFI_ENABLED', true),
 
     'events' => [
         // Failed handler runs before a stored event is quarantined instead of retried.

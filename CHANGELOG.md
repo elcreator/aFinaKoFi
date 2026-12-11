@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed: The on/off switch is now `enabled` (`AFINAKOFI_ENABLED`), replacing `enable` (`AFINAKOFI_ENABLE`). When off, only the data subject listener is registered; commands and the `kofiButton` snippet are no longer registered either.
 - Added: Webhook intake: form `data` payload, verification token check, test sends bound to the test environment, dedup by message id (the id Ko-fi retries under), quarantine of unknown types.
 - Added: Accepted events are kept token-free in `afina_kofi_events` until an event handler processes them (`KofiEventStore::drain()` for the backlog). Quarantined events are kept there too, as `quarantined`.
 - Added: Data subject find, export and erase of the stored events through aFina's `evo.SubjectData`.

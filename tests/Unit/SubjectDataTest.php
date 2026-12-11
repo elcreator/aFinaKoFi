@@ -15,7 +15,7 @@ beforeEach(function () {
     $this->app = kofiBoot();
     $this->app->instance('events', new Dispatcher($this->app));
     $this->app['config']->set(SharedSubject::SETTING, true);
-    $this->app['config']->set('cms.settings.aFinaKoFi.enable', false);
+    $this->app['config']->set('cms.settings.aFinaKoFi.enabled', false);
     (new aFinaKoFiServiceProvider($this->app))->register();
 
     $this->repo = kofiRepository();
