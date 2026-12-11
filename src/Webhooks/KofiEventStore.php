@@ -285,7 +285,7 @@ final class KofiEventStore
         // An erasure deletes the subscription row before it clears links and stores the digest: locking that row
         // waits out an erasure in flight, and the digest is re-checked in the same statement that links.
         DB::transaction(function () use ($applied, $scope, $key): void {
-            if (!DB::table(SubscriptionStateHandler::TABLE)->where($scope + ['subscriber_key' => $key])->lockForUpdate()->exists()) {
+            if (DB::table(SubscriptionStateHandler::TABLE)->where($scope + ['subscriber_key' => $key])->lockForUpdate()->value('id') === null) {
                 return;
             }
 

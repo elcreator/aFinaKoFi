@@ -309,9 +309,9 @@ it('does not relink a subscriber erased right after the retention scrub looked f
     DB::table('afina_kofi_events')->where('message_id', $joRenewal->data['message_id'])->update(['status' => 'processed']);
     $erased = false;
 
-    // The erasure lands between the scrub's first look at the erased digests and its next statement.
+    // The erasure lands right after the scrub's first look at the subscription or the erased digests.
     DB::listen(function ($query) use (&$erased, $jo) {
-        if (!$erased && str_contains($query->sql, 'kofi_erased_subscribers')) {
+        if (!$erased && (str_contains($query->sql, 'kofi_erased_subscribers') || str_contains($query->sql, 'kofi_subscriptions'))) {
             $erased = true;
             (new KofiSubjectData($this->keys))->erase(null, [$jo->data['kofi_transaction_id']], 'admin', 'request');
         }
