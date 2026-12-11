@@ -9,6 +9,7 @@ use Elcreator\aFina\Events\EventPublisher;
 use Elcreator\aFina\Facts\CanonicalFactRegistry;
 use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
+use Elcreator\aFinaKoFi\Console\DismissSilenceCommand;
 use Elcreator\aFinaKoFi\Console\DrainEventsCommand;
 use Elcreator\aFinaKoFi\Console\LapseSubscriptionsCommand;
 use Elcreator\aFinaKoFi\Console\RequeueEventsCommand;
@@ -99,7 +100,7 @@ class aFinaKoFiServiceProvider extends ServiceProvider
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
         $this->loadMigrationsFrom(dirname(__DIR__) . '/database/migrations');
 
-        $this->commands([WebhookUrlCommand::class, DrainEventsCommand::class, ScrubEventsCommand::class, LapseSubscriptionsCommand::class, RequeueEventsCommand::class]);
+        $this->commands([WebhookUrlCommand::class, DrainEventsCommand::class, ScrubEventsCommand::class, LapseSubscriptionsCommand::class, RequeueEventsCommand::class, DismissSilenceCommand::class]);
         $this->registerSnippets();
 
         if ($this->app->make('config')->get('cms.settings.' . self::NAME . '.enable', true)) {

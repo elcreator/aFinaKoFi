@@ -422,6 +422,44 @@ it('keeps the silence warning for a subscription that was active at the last eve
         ->and((new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now, 0))->silent($this->connection))->toBeFalse();
 });
 
+it('hides the silence warning on dismissal until the next event arrives', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    $this->now = KOFI_T0 + 70 * KOFI_DAY;
+    $health = new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now);
+
+    expect($health->silent($this->connection))->toBeTrue();
+
+    $health->dismiss($this->connection);
+
+    expect($health->silent($this->connection))->toBeFalse();
+
+    ($this->pay)(kofiPaidAt($this->now)); // any event re-arms it
+
+    expect(DB::table('kofi_activity')->value('silence_dismissed_for'))->toBeNull()
+        ->and($health->silent($this->connection))->toBeFalse();
+
+    $this->now += 70 * KOFI_DAY;
+
+    expect($health->silent($this->connection))->toBeTrue();
+});
+
+it('dismisses the silence warning of a connection that has no recorded event yet', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    DB::table('kofi_activity')->delete(); // state from before the activity table
+    $health = new SubscriptionHealth(SubscriptionHealth::DEFAULT_SILENT_DAYS, fn () => $this->now);
+
+    expect($health->silent($this->connection))->toBeTrue();
+
+    $health->dismiss($this->connection);
+
+    expect($health->silent($this->connection))->toBeFalse();
+
+    ($this->pay)(kofiPaidAt(KOFI_T0 + 31 * KOFI_DAY));
+    $this->now += 70 * KOFI_DAY;
+
+    expect($health->silent($this->connection))->toBeTrue();
+});
+
 it('counts a Ko-fi transaction once even when a replay carries another message id and email', function () {
     $first = kofiPaidAt(KOFI_T0, ['kofi_transaction_id' => 'same-tx']);
     $replay = kofiPaidAt(KOFI_T0, ['kofi_transaction_id' => 'same-tx', 'email' => 'other@example.com']);

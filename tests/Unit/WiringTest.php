@@ -14,6 +14,7 @@ use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFina\Webhooks\WebhookRequest;
 use Elcreator\aFinaKoFi\aFinaKoFiServiceProvider;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
+use Elcreator\aFinaKoFi\Console\DismissSilenceCommand;
 use Elcreator\aFinaKoFi\Console\DrainEventsCommand;
 use Elcreator\aFinaKoFi\Console\RequeueEventsCommand;
 use Elcreator\aFinaKoFi\Console\ScrubEventsCommand;
@@ -210,6 +211,23 @@ it('passes the configured grace days to the silence warning', function (int $gra
 
     expect(isset($this->app->make(KofiConnector::class)->health($this->connection)['checks']['silent']))->toBe($warns);
 })->with(['no grace' => [0, false], 'default grace' => [3, true]]);
+
+it('dismisses the silence warning from the console and refuses an unknown connection', function () {
+    $this->app->instance('translator', new Illuminate\Translation\Translator(new Illuminate\Translation\FileLoader(new Illuminate\Filesystem\Filesystem(), kofiPath('lang')), 'en'));
+    (new aFinaKoFiServiceProvider($this->app))->boot();
+    $key = ['connection_id' => $this->connection->id(), 'environment' => 'live'];
+    DB::table('kofi_activity')->insert($key + ['last_event_at' => time() - 40 * 86400]);
+    DB::table('kofi_subscriptions')->insert($key + [
+        'subscriber_key' => str_repeat('a', 64), 'subscription_id' => 'sub-1', 'tier_name' => null, 'status' => 'active',
+        'first_payment_at' => time() - 41 * 86400, 'last_payment_at' => time() - 41 * 86400, 'period_end' => time() - 10 * 86400, 'revision' => 1,
+    ]);
+    $health = new Elcreator\aFinaKoFi\Subscriptions\SubscriptionHealth();
+
+    expect($health->silent($this->connection))->toBeTrue()
+        ->and(kofiRun(new DismissSilenceCommand(), ['connection' => $this->connection->id()]))->toContain('hidden until the next Ko-fi event')
+        ->and($health->silent($this->connection))->toBeFalse()
+        ->and(kofiRun(new DismissSilenceCommand(), ['connection' => 'missing']))->not->toContain('hidden');
+});
 
 it('shows pending and quarantined events in health as advice', function () {
     kofiKeep($this->connection, 'h-1', 'tx-h1');

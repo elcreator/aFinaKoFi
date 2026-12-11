@@ -22,7 +22,8 @@ return [
     'subscriptions' => [
         // Days a subscription stays active after its monthly period ended without a new payment.
         'grace_days' => 3,
-        // Days without any webhook, while subscriptions are active, before health warns.
+        // Days without any webhook, while subscriptions are active, before health warns; 0 turns the warning off.
+        // `afinakofi:dismiss-silence {connection}` hides it for one connection until its next Ko-fi event.
         'silent_days' => 35,
     ],
 

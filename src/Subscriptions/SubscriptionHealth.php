@@ -8,7 +8,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Subscriptions that were active (or recently lapsed) when the last webhook arrived, and no webhook since for a
  * while: Ko-fi may have stopped delivering, or the token or address changed. The warning holds until any event
- * arrives, however long the outage, even after the lapse job marked every subscription lapsed.
+ * arrives, however long the outage, even after the lapse job marked every subscription lapsed, or until an operator
+ * dismisses it; the next event re-arms it.
  */
 final class SubscriptionHealth
 {
@@ -29,8 +30,15 @@ final class SubscriptionHealth
         }
 
         $key = ['connection_id' => $connection->id(), 'environment' => $connection->environment()];
-        $last = DB::table(SubscriptionStateHandler::ACTIVITY_TABLE)->where($key)->max('last_event_at');
+        $activity = DB::table(SubscriptionStateHandler::ACTIVITY_TABLE)->where($key)->first();
+        // 0 is the placeholder a dismissal stores when no event was ever recorded.
+        $last = $activity === null || (int) $activity->last_event_at === 0 ? null : (int) $activity->last_event_at;
         $now = $this->now();
+
+        if ($activity !== null && $activity->silence_dismissed_for !== null
+            && (int) $activity->silence_dismissed_for === (int) $activity->last_event_at) {
+            return false;
+        }
 
         if ($last !== null && $now - (int) $last <= $this->silentDays * 86400) {
             return false;
@@ -42,6 +50,21 @@ final class SubscriptionHealth
 
         return DB::table(SubscriptionStateHandler::TABLE)->where($key)
             ->where(fn ($q) => $q->where('status', 'active')->orWhere('period_end', '>=', $since))->exists();
+    }
+
+    /** Hides the warning until the connection's next event, which moves `last_event_at` and clears the dismissal. */
+    public function dismiss(Connection $connection): void
+    {
+        $key = ['connection_id' => $connection->id(), 'environment' => $connection->environment()];
+        $last = DB::table(SubscriptionStateHandler::ACTIVITY_TABLE)->where($key)->value('last_event_at');
+
+        if ($last !== null) {
+            DB::table(SubscriptionStateHandler::ACTIVITY_TABLE)->where($key)->update(['silence_dismissed_for' => (int) $last]);
+
+            return;
+        }
+
+        DB::table(SubscriptionStateHandler::ACTIVITY_TABLE)->insertOrIgnore($key + ['last_event_at' => 0, 'silence_dismissed_for' => 0]);
     }
 
     private function now(): int

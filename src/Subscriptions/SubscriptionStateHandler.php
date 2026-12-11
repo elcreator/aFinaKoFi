@@ -107,6 +107,8 @@ final class SubscriptionStateHandler implements KofiEventHandler
 
         if (DB::table(self::ACTIVITY_TABLE)->where($key)->exists()) {
             DB::table(self::ACTIVITY_TABLE)->where($key)->where('last_event_at', '<', $now)->update(['last_event_at' => $now]);
+            // Any event re-arms a dismissed silence warning.
+            DB::table(self::ACTIVITY_TABLE)->where($key)->whereNotNull('silence_dismissed_for')->update(['silence_dismissed_for' => null]);
 
             return;
         }
