@@ -31,6 +31,7 @@ aFina (>= 0.1.27) and Evolution CMS ^3.5.9 are required.
 
 ## Documentation
 
+- [Configuration reference](docs/configuration.md): every option of this package and where it is set.
 - [Donation button](docs/button.md): the `kofiButton` snippet and Content Security Policy.
 - [Payment facts](docs/payment-facts.md): facts, drain, scrub and manual refunds.
 - [Known limits](docs/known-limits.md): what Ko-fi does not report.

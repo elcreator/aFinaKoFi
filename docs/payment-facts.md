@@ -1,6 +1,6 @@
 # Payment facts
 
-Back to the [README](../README.md).
+Back to the [README](../README.md). All options: [Configuration reference](configuration.md).
 
 ## Facts
 

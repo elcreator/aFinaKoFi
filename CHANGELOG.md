@@ -9,6 +9,7 @@
 - Added: Payment facts for donations, subscription payments, commissions and shop orders, keyed by Ko-fi transaction id, announced as `PaymentCaptured` events without personal data. A resend that conflicts with the recorded fact is quarantined (`fact_conflict`), not announced.
 - Added: `afinakofi:drain` (every minute) for the pending backlog; failing events are counted and quarantined after `events.max_attempts`; health shows pending and quarantined counts.
 - Added: `afinakofi:scrub-events` (hourly) minimises processed events after `events.scrub_processed_after_days`.
+- Added: Configuration reference (`docs/configuration.md`), with a test that it lists every config key and environment variable.
 - Changed: README shortened, docs pages added (button, known limits).
 
 ## 0.1.0
