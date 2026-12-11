@@ -1,0 +1,47 @@
+# aFinaKoFi
+
+Ko-fi support, membership and shop notifications for Evolution CMS, built on the [aFina](https://github.com/elcreator/aFina) integration kernel.
+It needs aFina only: no sCommerce, no Finance layer.
+
+## What it does
+
+- Registers the `kofi` connector (notifications only, no operations).
+- Stores the Ko-fi verification token encrypted; the token is never shown in logs, health reports or API responses.
+- Gives you the webhook address to copy into Ko-fi and the link to your Ko-fi page (`ko-fi.com/<page>`).
+- Supports `live` and `test` environments, each with its own webhook address.
+
+Receiving payments (donations, subscriptions, commissions, shop orders) arrives in the next releases.
+
+## Install
+
+```
+composer require elcreator/afinakofi
+```
+
+aFina (>= 0.1.20) and Evolution CMS ^3.5.9 are required.
+
+## Set up in Ko-fi
+
+1. In aFina, add a Ko-fi connection and set the page name and, once copied, the verification token.
+2. Get the webhook address: the connection health message shows it, or run `php artisan afinakofi:webhook-url <connection id>`. The connection reports not ready until the webhook intake is installed.
+3. In Ko-fi open Settings, API, Webhooks. Paste the address (https only) and copy the verification token into the connection.
+4. If you regenerate the token in Ko-fi, the old one stops working: update it in the connection.
+
+## Known limits
+
+Ko-fi has no REST API and sends webhooks only when a payment is made. Therefore:
+
+- cancelling a subscription is not reported;
+- refunds and chargebacks are not reported;
+- fees are not reported;
+- past transactions cannot be read back; only a CSV export from the Ko-fi dashboard is available.
+
+## Tests
+
+```
+AFINA_PATH_TEST=/path/to/aFina EVO_CORE_PATH_TEST=/path/to/evo/core pest --no-coverage
+```
+
+## License
+
+GPL-3.0-or-later.
