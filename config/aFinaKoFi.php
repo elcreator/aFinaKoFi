@@ -17,6 +17,13 @@ return [
         'scrub_processed_after_days' => 30,
     ],
 
+    'subscriptions' => [
+        // Days a subscription stays active after its monthly period ended without a new payment.
+        'grace_days' => 3,
+        // Days without any webhook, while subscriptions are active, before health warns.
+        'silent_days' => 35,
+    ],
+
     // Page button: the Ko-fi page name, label (empty = default) and colour. Snippet parameters override these.
     'button' => [
         'slug' => (string) env('AFINAKOFI_BUTTON_SLUG', ''),

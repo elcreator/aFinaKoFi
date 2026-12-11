@@ -59,7 +59,7 @@ it('installs the payment fact handler at boot, and a site handler bound first wi
     $provider->register();
     $provider->boot();
 
-    expect($this->app->make(KofiEventHandler::class))->toBeInstanceOf(PaymentFactHandler::class);
+    expect($this->app->make(KofiEventHandler::class))->toBeInstanceOf(Elcreator\aFinaKoFi\Webhooks\ChainedEventHandler::class);
 
     $own = new class implements KofiEventHandler {
         public function handle(Elcreator\aFina\Connections\Connection $connection, KofiEvent $event, string $environment): void

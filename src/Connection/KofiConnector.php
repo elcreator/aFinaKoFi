@@ -7,6 +7,7 @@ use Elcreator\aFina\Connections\ConnectionInterface;
 use Elcreator\aFina\Connections\ConnectionRepository;
 use Elcreator\aFina\Connectors\ConnectorInterface;
 use Elcreator\aFina\Connectors\ConnectorManifest;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriptionHealth;
 use Elcreator\aFinaKoFi\Webhooks\KofiEventStore;
 use Elcreator\aFinaKoFi\aFinaKoFiServiceProvider;
 use Illuminate\Container\Container;
@@ -28,6 +29,7 @@ final class KofiConnector implements ConnectorInterface
         private \Closure $siteUrl,
         private ?\Closure $intakeReady = null,
         private ?KofiEventStore $events = null,
+        private ?SubscriptionHealth $subscriptions = null,
     ) {
     }
 
@@ -153,6 +155,11 @@ final class KofiConnector implements ConnectorInterface
             $checks['events'] = $counts['quarantined'] > 0 ? 'warning' : 'ok';
             $checks['events_pending'] = $counts['pending'];
             $checks['events_quarantined'] = $counts['quarantined'];
+        }
+
+        if ($this->subscriptions?->silent($connection)) {
+            $checks['silent'] = 'warning';
+            $notes .= ' ' . self::translate('aFinaKoFi::global.health_silent_message');
         }
 
         $checks['webhook_url'] = $webhookUrl;

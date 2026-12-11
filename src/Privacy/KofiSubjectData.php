@@ -3,6 +3,8 @@
 namespace Elcreator\aFinaKoFi\Privacy;
 
 use Carbon\Carbon;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriberKeys;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriptionStateHandler;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -24,10 +26,14 @@ final class KofiSubjectData
     /** Item fields kept inside `shop_items`; unknown item fields are erased like top-level ones. */
     public const KEPT_ITEM_FIELDS = ['direct_link_code', 'variation_name', 'quantity'];
 
+    public function __construct(private ?SubscriberKeys $keys = null)
+    {
+    }
+
     /** @param list<string> $externalIds */
     public function count(?string $email, array $externalIds): int
     {
-        return count($this->rows($email, $externalIds));
+        return count($this->rows($email, $externalIds)) + count($this->subscriptions($email));
     }
 
     /**
@@ -36,11 +42,17 @@ final class KofiSubjectData
      */
     public function export(?string $email, array $externalIds): array
     {
-        return array_map(static fn (object $row): array => [
+        $subscriptions = array_map(static fn (object $row): array => [
+            'connection_id' => $row->connection_id, 'environment' => $row->environment, 'type' => 'subscription_state',
+            'status' => $row->status, 'tier_name' => $row->tier_name,
+            'first_payment_at' => (int) $row->first_payment_at, 'last_payment_at' => (int) $row->last_payment_at,
+        ], $this->subscriptions($email));
+
+        return array_merge(array_map(static fn (object $row): array => [
             'connection_id' => $row->connection_id, 'environment' => $row->environment, 'type' => $row->type,
             'status' => $row->status, 'received_at' => (string) $row->received_at,
             'payload' => json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR),
-        ], $this->rows($email, $externalIds));
+        ], $this->rows($email, $externalIds)), $subscriptions);
     }
 
     /** @param list<string> $externalIds */
@@ -52,6 +64,11 @@ final class KofiSubjectData
 
         $count = 0;
         $now = Carbon::now();
+
+        // Subscriber keys are HMACs of the email: found by recomputing them per connection, then deleted.
+        foreach ($this->subscriptions($email) as $row) {
+            $count += DB::table(SubscriptionStateHandler::TABLE)->where('id', $row->id)->delete();
+        }
 
         foreach ($this->rows($email, $externalIds) as $row) {
             $payload = self::minimise(json_decode($row->payload, true, 64, JSON_THROW_ON_ERROR));
@@ -91,6 +108,36 @@ final class KofiSubjectData
         $email = $email === null ? '' : strtolower(trim($email));
 
         return $email === '' ? null : $email;
+    }
+
+    /**
+     * The subject's subscription state rows. Only a connection that has a subscriber secret can have any.
+     *
+     * @return list<object>
+     */
+    private function subscriptions(?string $email): array
+    {
+        $email = self::email($email);
+
+        if ($email === null || $this->keys === null || !DB::getSchemaBuilder()->hasTable(SubscriptionStateHandler::TABLE)) {
+            return [];
+        }
+
+        $found = [];
+
+        foreach (DB::table(SubscriptionStateHandler::TABLE)->distinct()->pluck('connection_id') as $connectionId) {
+            try {
+                $key = $this->keys->find($this->keys->connection((string) $connectionId), $email);
+            } catch (\Elcreator\aFina\Connections\ConnectionException) {
+                continue; // a deleted connection took its secret: those rows cannot be tied to anyone
+            }
+
+            if ($key !== null) {
+                array_push($found, ...DB::table(SubscriptionStateHandler::TABLE)->where('connection_id', $connectionId)->where('subscriber_key', $key)->get()->all());
+            }
+        }
+
+        return $found;
     }
 
     /**

@@ -9,6 +9,7 @@
 - Added: Payment facts for donations, subscription payments, commissions and shop orders, keyed by Ko-fi transaction id, announced as `PaymentCaptured` events without personal data. A resend that conflicts with the recorded fact is quarantined (`fact_conflict`), not announced.
 - Added: `afinakofi:drain` (every minute) for the pending backlog; failing events are counted and quarantined after `events.max_attempts`; health shows pending and quarantined counts.
 - Added: `afinakofi:scrub-events` (hourly) minimises processed events after `events.scrub_processed_after_days`.
+- Added: Subscription state from payments (Ko-fi reports no cancellation): a subscriber is active until the last payment plus one month plus `subscriptions.grace_days`, lapsed after, active again on a later payment; announced as `SupportStatusChanged`. The subscriber is an HMAC of the email under a per-connection secret kept with the connection's encrypted credentials, so no email is stored; erasure recomputes the key from the subject's email. `afinakofi:lapse-subscriptions` runs hourly; health warns when active subscriptions see no webhook for `subscriptions.silent_days`.
 - Changed: README shortened, docs pages added (button, known limits).
 
 ## 0.1.0

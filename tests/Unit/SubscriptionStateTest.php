@@ -1,0 +1,209 @@
+<?php
+
+use Elcreator\aFina\Events\SubscriptionRegistry;
+use Elcreator\aFina\Outbox\OutboxPublisher;
+use Elcreator\aFinaKoFi\Connection\KofiConnector;
+use Elcreator\aFinaKoFi\Console\LapseSubscriptionsCommand;
+use Elcreator\aFinaKoFi\Privacy\KofiSubjectData;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriberKeys;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriptionHealth;
+use Elcreator\aFinaKoFi\Subscriptions\SubscriptionStateHandler as State;
+use Elcreator\aFinaKoFi\Webhooks\KofiEvent;
+use Illuminate\Support\Facades\DB;
+
+const KOFI_DAY = 86400;
+const KOFI_T0 = 1_800_000_000; // 2027-01-15 08:00 UTC
+
+function kofiSub(array $override = []): KofiEvent
+{
+    static $n = 0;
+    $n++;
+
+    return KofiEvent::fromPayload(kofiFixture('first-monthly', $override + [
+        'message_id' => 'sub-msg-' . $n, 'kofi_transaction_id' => 'sub-tx-' . $n, 'tier_name' => 'Gold',
+    ]));
+}
+
+function kofiPaidAt(int $time, array $override = []): KofiEvent
+{
+    return kofiSub($override + ['timestamp' => gmdate('Y-m-d\TH:i:s\Z', $time)]);
+}
+
+beforeEach(function () {
+    $this->app = kofiBoot();
+    $this->repo = kofiRepository();
+    $this->connection = kofiConnection($this->repo);
+    $this->now = KOFI_T0;
+    $this->keys = new SubscriberKeys($this->repo);
+    $this->handler = fn (int $grace = 3) => new State($this->keys, new OutboxPublisher(new SubscriptionRegistry(), 'eu'), $grace, fn () => $this->now);
+    $this->pay = function (KofiEvent $e, string $env = 'live', int $grace = 3) {
+        ($this->handler)($grace)->handle($this->connection, $e, $env);
+    };
+    $this->row = fn () => DB::table('kofi_subscriptions')->first();
+    $this->announced = fn () => DB::table('afina_events')->where('event_type', 'SupportStatusChanged')->orderBy('stream_seq')
+        ->get()->map(fn ($r) => json_decode($r->payload, true))->all();
+});
+
+it('makes a subscriber active on the first payment and announces it once', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    ($this->pay)(kofiPaidAt(KOFI_T0)); // a resend under another message id
+
+    $row = ($this->row)();
+    $events = ($this->announced)();
+
+    expect(DB::table('kofi_subscriptions')->count())->toBe(1)
+        ->and($row->status)->toBe('active')->and($row->tier_name)->toBe('Gold')
+        ->and((int) $row->first_payment_at)->toBe(KOFI_T0)
+        ->and((int) $row->period_end)->toBe(KOFI_T0 + 31 * KOFI_DAY) // 15 Jan -> 15 Feb
+        ->and($events)->toHaveCount(1)
+        ->and($events[0]['data']['status'] ?? $events[0]['status'] ?? null)->toBe('active');
+});
+
+it('stores no email and keys the subscriber by an HMAC under the connection secret', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    $dump = json_encode(DB::table('kofi_subscriptions')->get()) . json_encode(DB::table('afina_events')->get());
+    $secret = $this->repo->credentials($this->connection->id())[SubscriberKeys::SECRET];
+
+    expect($dump)->not->toContain('jo.example')->and($dump)->not->toContain('Jo Example')
+        ->and(($this->row)()->subscriber_key)->toBe(hash_hmac('sha256', 'jo.example@example.com', $secret))
+        ->and(($this->row)()->subscriber_key)->not->toBe(hash('sha256', 'jo.example@example.com'))
+        // the same person in another letter case is the same subscriber
+        ->and($this->keys->forEmail($this->connection, ' JO.Example@Example.com '))->toBe(($this->row)()->subscriber_key)
+        // the token still works beside the new secret
+        ->and($this->repo->credentials($this->connection->id())['verification_token'])->toBe(KOFI_TEST_TOKEN);
+});
+
+it('keeps different subscribers and different connections apart', function () {
+    $other = kofiConnection($this->repo, 'live', true, 'active', 'second-page');
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    ($this->pay)(kofiPaidAt(KOFI_T0, ['email' => 'al@example.com']));
+    ($this->handler)()->handle($other, kofiPaidAt(KOFI_T0), 'live');
+
+    $keys = DB::table('kofi_subscriptions')->pluck('subscriber_key');
+
+    expect($keys)->toHaveCount(3)->and($keys->unique())->toHaveCount(3);
+});
+
+it('renews on the next payment without announcing again, and follows a tier change', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    $this->now = KOFI_T0 + 30 * KOFI_DAY;
+    ($this->pay)(kofiPaidAt($this->now, ['is_first_subscription_payment' => false]));
+    expect(($this->announced)())->toHaveCount(1)->and((int) ($this->row)()->last_payment_at)->toBe(KOFI_T0 + 30 * KOFI_DAY);
+
+    $this->now += 30 * KOFI_DAY;
+    ($this->pay)(kofiPaidAt($this->now, ['tier_name' => 'Platinum']));
+
+    expect(($this->row)()->tier_name)->toBe('Platinum')->and(($this->announced)())->toHaveCount(2);
+});
+
+it('lapses after the period end plus grace and not before', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    $end = KOFI_T0 + 31 * KOFI_DAY;
+    $lapse = function () {
+        $app = Illuminate\Container\Container::getInstance();
+        $app->instance(Elcreator\aFina\Events\EventPublisher::class, new OutboxPublisher(new SubscriptionRegistry(), 'eu'));
+        DB::table('kofi_subscriptions')->get()->each(fn ($r) => ($this->handler)()->lapse($r));
+    };
+
+    $this->now = $end + 3 * KOFI_DAY; // exactly the end of grace
+    $lapse();
+    expect(($this->row)()->status)->toBe('active');
+
+    $this->now = $end + 3 * KOFI_DAY + 1;
+    $lapse();
+    $events = ($this->announced)();
+
+    expect(($this->row)()->status)->toBe('lapsed')->and($events)->toHaveCount(2);
+
+    $lapse(); // again: nothing more to announce
+    expect(($this->announced)())->toHaveCount(2);
+});
+
+it('makes a lapsed subscriber active again on a late payment', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    $this->now = KOFI_T0 + 60 * KOFI_DAY;
+    DB::table('kofi_subscriptions')->get()->each(fn ($r) => ($this->handler)()->lapse($r));
+    expect(($this->row)()->status)->toBe('lapsed');
+
+    ($this->pay)(kofiPaidAt($this->now, ['is_first_subscription_payment' => false]));
+    $events = ($this->announced)();
+
+    expect(($this->row)()->status)->toBe('active')->and((int) ($this->row)()->first_payment_at)->toBe(KOFI_T0)
+        ->and($events)->toHaveCount(3);
+});
+
+it('does not let an older delivery pull the dates back or change the tier', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0 + 10 * KOFI_DAY, ['tier_name' => 'Platinum']));
+    ($this->pay)(kofiPaidAt(KOFI_T0, ['tier_name' => 'Gold']));
+
+    $row = ($this->row)();
+
+    expect((int) $row->last_payment_at)->toBe(KOFI_T0 + 10 * KOFI_DAY)->and((int) $row->first_payment_at)->toBe(KOFI_T0)
+        ->and($row->tier_name)->toBe('Platinum');
+});
+
+it('clamps the period end to the last day of a shorter month', function () {
+    $jan31 = gmmktime(10, 0, 0, 1, 31, 2027);
+
+    expect(gmdate('Y-m-d', State::periodEnd($jan31)))->toBe('2027-02-28')
+        ->and(gmdate('Y-m-d', State::periodEnd(gmmktime(10, 0, 0, 12, 31, 2027))))->toBe('2028-01-31');
+});
+
+it('stores a first payment that is already past its period without announcing it', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0 - 90 * KOFI_DAY));
+
+    expect(($this->row)()->status)->toBe('lapsed')->and(($this->announced)())->toHaveCount(0);
+});
+
+it('ignores donations, a missing email, and live test sends; keeps test-environment state unannounced', function () {
+    ($this->pay)(KofiEvent::fromPayload(kofiFixture('single-tip', ['kofi_transaction_id' => 'tip-1'])));
+    ($this->pay)(kofiSub(['email' => '']));
+    ($this->pay)(kofiSub(['is_subscription_payment' => false]));
+    ($this->pay)(KofiEvent::fromPayload(kofiFixture('first-monthly')));
+    expect(DB::table('kofi_subscriptions')->count())->toBe(0);
+
+    ($this->pay)(KofiEvent::fromPayload(kofiFixture('first-monthly', ['timestamp' => gmdate('Y-m-d\TH:i:s\Z', KOFI_T0)])), 'test');
+
+    expect(DB::table('kofi_subscriptions')->where('environment', 'test')->count())->toBe(1)
+        ->and(($this->announced)())->toHaveCount(0);
+});
+
+it('warns when active subscriptions see no webhook for the silent period', function () {
+    $this->now = KOFI_T0;
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    $health = fn (int $now) => (new SubscriptionHealth(35, fn () => $now))->silent($this->connection);
+
+    expect($health(KOFI_T0 + 34 * KOFI_DAY))->toBeFalse()->and($health(KOFI_T0 + 36 * KOFI_DAY))->toBeTrue();
+
+    $connector = new KofiConnector($this->repo, fn () => 'https://s.test', fn () => true, null, new SubscriptionHealth(35, fn () => KOFI_T0 + 40 * KOFI_DAY));
+    $report = $connector->health($this->connection);
+
+    expect($report['checks']['silent'])->toBe('warning')->and($report['ok'])->toBeTrue();
+    expect((new SubscriptionHealth(35, fn () => KOFI_T0 + 400 * KOFI_DAY))->silent(kofiConnection($this->repo, 'live', true, 'active', 'empty-page')))->toBeFalse();
+});
+
+it('finds and erases a subscriber by recomputing the key from the email', function () {
+    ($this->pay)(kofiPaidAt(KOFI_T0));
+    ($this->pay)(kofiPaidAt(KOFI_T0, ['email' => 'al@example.com']));
+    $data = new KofiSubjectData($this->keys);
+
+    expect($data->count('Jo.Example@example.com', []))->toBe(1)
+        ->and($data->export('jo.example@example.com', [])[0])->toHaveKeys(['tier_name', 'last_payment_at'])
+        ->and($data->erase('jo.example@example.com', [], 'admin', 'request'))->toBe(1)
+        ->and(DB::table('kofi_subscriptions')->count())->toBe(1)
+        ->and($data->count('jo.example@example.com', []))->toBe(0)
+        ->and($data->count(null, []))->toBe(0);
+});
+
+it('lapses through the scheduled command and registers it', function () {
+    $this->now = time() - 80 * KOFI_DAY;
+    ($this->pay)(kofiPaidAt($this->now));
+    $app = $this->app;
+    $app->instance(Elcreator\aFina\Connections\ConnectionRepository::class, $this->repo);
+    $app->instance(Elcreator\aFina\Events\EventPublisher::class, new OutboxPublisher(new SubscriptionRegistry(), 'eu'));
+    $app->make('config')->set('cms.settings.aFinaKoFi.subscriptions.grace_days', 3);
+
+    $out = kofiRun(new LapseSubscriptionsCommand());
+
+    expect($out)->toContain('1 subscriptions lapsed')->and(($this->row)()->status)->toBe('lapsed');
+});
