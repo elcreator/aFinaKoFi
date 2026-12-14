@@ -46,6 +46,7 @@ A `button` group without `slug` renders no button, even if `AFINAKOFI_BUTTON_SLU
 | `events.scrub_processed_after_days` | none | int, `30` | Days after which a processed event loses the supporter's name, email, message, shipping and Discord ids. Payment fields stay. Values below 1 count as 1. | [Payment facts](payment-facts.md#scrub) |
 | `subscriptions.grace_days` | none | int, `3` | Days a subscription stays active after its monthly period ended without a new payment. | [Payment facts](payment-facts.md#facts) |
 | `subscriptions.silent_days` | none | int, `35` | Days without any webhook, while subscriptions are active, before health warns. | [Known limits](known-limits.md) |
+| `subscriptions.silence_warning` | none | bool, `true` | Shows the silence warning in health. `false` turns it off for every connection; `afinakofi:dismiss-silence {connection}` hides it for one connection until its next Ko-fi event. | [Known limits](known-limits.md) |
 | `button.slug` | `AFINAKOFI_BUTTON_SLUG` | string, empty | Default Ko-fi page name for the button. | [Donation button](button.md) |
 | `button.text` | `AFINAKOFI_BUTTON_TEXT` | string, empty | Default button label. Empty uses the translated default; the label is cut at 60 characters. | [Donation button](button.md) |
 | `button.color` | `AFINAKOFI_BUTTON_COLOR` | string, `#00B9FE` | Default button colour: `#rgb` or `#rrggbb`. Anything else falls back to `#00B9FE`. | [Donation button](button.md) |

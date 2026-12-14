@@ -222,7 +222,9 @@ final class KofiSubjectData
 
     /**
      * The subject's events plus the not yet erased events of its subscribers: an email left on one
-     * would recompute the same key and reach a later subscription of that person.
+     * would recompute the same key and reach a later subscription of that person. Events of the subscriber's
+     * linked transactions are found without the connection's secret, and so, for a deleted connection, are other
+     * events with their emails, so those are not left behind once the erasure clears the links.
      *
      * @param array<string, array<string, true>> $subscriberKeys subscriber keys by connection id
      * @param list<object> $rows
@@ -237,23 +239,53 @@ final class KofiSubjectData
         }
 
         foreach ($subscriberKeys as $connectionId => $keys) {
+            $byTransaction = [];
+            $linked = DB::table(SubscriptionStateHandler::APPLIED_TABLE)->where('connection_id', $connectionId)
+                ->whereIn('subscriber_key', array_map('strval', array_keys($keys)))->pluck('transaction_id')->all();
+
+            foreach (array_chunk($linked, 500) as $chunk) {
+                foreach (DB::table(self::TABLE)->where('connection_id', $connectionId)->whereNull('erased_at')->whereIn('kofi_transaction_id', $chunk)->get() as $event) {
+                    $found[$event->id] = $event;
+
+                    if (($email = self::payloadEmail($event->payload)) !== null) {
+                        $byTransaction[$event->kofi_transaction_id][$email] = true;
+                    }
+                }
+            }
+
             try {
                 $connection = $this->keys?->connection((string) $connectionId);
             } catch (\Elcreator\aFina\Connections\ConnectionException) {
-                continue;
+                $connection = null;
             }
 
+            // Without the secret (deleted connection) the linked events' emails stand in for the key, but only from a
+            // transaction whose deliveries all carry one email: a replay under another email may be someone else.
+            $emails = [];
+
             if ($connection === null) {
-                continue;
+                foreach ($byTransaction as $candidates) {
+                    if (count($candidates) === 1) {
+                        $emails += $candidates;
+                    }
+                }
+
+                if ($emails === []) {
+                    continue;
+                }
             }
 
             $byEmail = [];
 
             DB::table(self::TABLE)->where('connection_id', $connectionId)->whereNull('erased_at')->orderBy('id')
-                ->chunkById(500, function ($events) use ($connection, $keys, &$byEmail, &$found): void {
+                ->chunkById(500, function ($events) use ($connection, $keys, $emails, &$byEmail, &$found): void {
                     foreach ($events as $event) {
-                        if (($email = self::payloadEmail($event->payload)) !== null
-                            && isset($keys[$byEmail[$email] ??= (string) $this->keys->find($connection, $email)])) {
+                        if (($email = self::payloadEmail($event->payload)) === null) {
+                            continue;
+                        }
+
+                        if ($connection === null ? isset($emails[$email])
+                            : isset($keys[$byEmail[$email] ??= (string) $this->keys->find($connection, $email)])) {
                             $found[$event->id] = $event;
                         }
                     }
