@@ -22,7 +22,7 @@ Ko-fi's public documentation does not describe the export file. The reader there
 | Field | Header names accepted | Notes |
 | --- | --- | --- |
 | Transaction id | `TransactionId`, `Transaction Id`, `Ko-fi Transaction Id`, `TxId` | required |
-| Type | `TransactionType`, `Type` | required; Donation, Tip, Subscription, Membership, Commission, Shop Order |
+| Type | `TransactionType`, `Type` | required; Donation, Tip, Subscription, Membership, Commission, Shop Order, Shop item |
 | Amount | `Received`, `Amount`, `Total` | required; decimal with a dot, as in webhooks |
 | Currency | `Currency` | required; ISO 4217 |
 | Time | `DateTime (UTC)`, `DateTime`, `Date`, `Timestamp` | optional, taken as UTC; without times for every row `missing_in_export` is not checked |

@@ -25,6 +25,8 @@ final class ExportReader
     public const TYPES = [
         'donation' => 'donation', 'tip' => 'donation', 'subscription' => 'subscription', 'membership' => 'subscription',
         'commission' => 'commission', 'shop order' => 'shop_order', 'shop' => 'shop_order', 'shoporder' => 'shop_order',
+        // Ko-fi's stream alert feed names a shop sale 'Shop item'.
+        'shop item' => 'shop_order', 'shopitem' => 'shop_order',
     ];
 
     /**

@@ -29,6 +29,17 @@ it('reads the export, skipping test sends and unknown types, and keeps no person
         ->and(array_keys($this->export['rows'][0]))->toBe(['txid', 'family', 'amount', 'currency', 'time']);
 });
 
+it('reads the type names Ko-fi shows in its own pages', function () {
+    $file = sys_get_temp_dir() . '/kofi-types-' . uniqid() . '.csv';
+    file_put_contents($file, "TransactionId,TransactionType,Amount,Currency\n"
+        . "aaaa0002-0000-4000-8000-000000000001,Shop item,5.00,EUR\n"
+        . "aaaa0002-0000-4000-8000-000000000002,Membership,3.00,EUR\n"
+        . "aaaa0002-0000-4000-8000-000000000003,Commission,9.00,EUR\n");
+
+    expect(array_column((new ExportReader())->read($file)['rows'], 'family'))->toBe(['shop_order', 'subscription', 'commission']);
+    unlink($file);
+});
+
 it('refuses an export without the needed columns', function () {
     $file = sys_get_temp_dir() . '/kofi-bad-' . uniqid() . '.csv';
     file_put_contents($file, "Foo,Bar\n1,2\n");
