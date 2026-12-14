@@ -1,0 +1,6 @@
+DateTime (UTC),From,Message,Item,Received,Given,Currency,TransactionType,TransactionId,Reference
+2026-12-01 10:00:00,Jo Example,Thanks!,Coffee,3.00,3.00,USD,Donation,aaaa0001-0000-4000-8000-000000000001,r1
+2026-12-02 11:30:00,Sam Example,,Monthly,5.00,5.00,USD,Subscription,aaaa0002-0000-4000-8000-000000000002,r2
+2026-12-03 09:00:00,Kim Example,,Print,27.95,27.95,EUR,Shop Order,aaaa0003-0000-4000-8000-000000000003,r3
+2026-12-04 09:00:00,Test,,,3.00,3.00,USD,Donation,00000000-1111-2222-3333-444444444444,r4
+2026-12-05 09:00:00,Odd,,,1.00,1.00,USD,Refund,aaaa0005-0000-4000-8000-000000000005,r5

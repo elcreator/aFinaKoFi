@@ -11,6 +11,7 @@ use Elcreator\aFina\Webhooks\WebhookRegistry;
 use Elcreator\aFinaKoFi\Connection\KofiConnector;
 use Elcreator\aFinaKoFi\Console\DismissSilenceCommand;
 use Elcreator\aFinaKoFi\Console\DrainEventsCommand;
+use Elcreator\aFinaKoFi\Console\ImportExportCommand;
 use Elcreator\aFinaKoFi\Console\LapseSubscriptionsCommand;
 use Elcreator\aFinaKoFi\Console\RequeueEventsCommand;
 use Elcreator\aFinaKoFi\Console\ScrubEventsCommand;
@@ -105,13 +106,17 @@ class aFinaKoFiServiceProvider extends ServiceProvider
             return;
         }
 
-        $this->commands([WebhookUrlCommand::class, DrainEventsCommand::class, ScrubEventsCommand::class, LapseSubscriptionsCommand::class, RequeueEventsCommand::class, DismissSilenceCommand::class]);
+        $this->commands([WebhookUrlCommand::class, DrainEventsCommand::class, ScrubEventsCommand::class, LapseSubscriptionsCommand::class, RequeueEventsCommand::class, DismissSilenceCommand::class, ImportExportCommand::class]);
         $this->registerSnippets();
 
         // Payment facts, once every provider has registered; a handler a site bound itself wins.
+        if (!$this->app->bound(PaymentFactHandler::class) && $this->app->bound(CanonicalFactRegistry::class) && $this->app->bound(EventPublisher::class)) {
+            $this->app->singleton(PaymentFactHandler::class, static fn ($app) => new PaymentFactHandler($app->make(CanonicalFactRegistry::class), $app->make(EventPublisher::class)));
+        }
+
         if (!$this->app->bound(KofiEventHandler::class) && $this->app->bound(CanonicalFactRegistry::class) && $this->app->bound(EventPublisher::class)) {
             $this->app->singleton(KofiEventHandler::class, static fn ($app) => new ChainedEventHandler([
-                new PaymentFactHandler($app->make(CanonicalFactRegistry::class), $app->make(EventPublisher::class)),
+                $app->make(PaymentFactHandler::class),
                 new SubscriptionStateHandler(
                     new SubscriberKeys($app->make(ConnectionRepository::class)),
                     $app->make(EventPublisher::class),

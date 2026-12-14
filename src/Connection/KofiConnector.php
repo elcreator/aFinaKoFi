@@ -7,6 +7,7 @@ use Elcreator\aFina\Connections\ConnectionInterface;
 use Elcreator\aFina\Connections\ConnectionRepository;
 use Elcreator\aFina\Connectors\ConnectorInterface;
 use Elcreator\aFina\Connectors\ConnectorManifest;
+use Elcreator\aFinaKoFi\Reconciliation\Reconciler;
 use Elcreator\aFinaKoFi\Subscriptions\SubscriptionHealth;
 use Elcreator\aFinaKoFi\Webhooks\KofiEventStore;
 use Elcreator\aFinaKoFi\aFinaKoFiServiceProvider;
@@ -161,6 +162,15 @@ final class KofiConnector implements ConnectorInterface
         if ($this->subscriptions?->silent($connection)) {
             $checks['silent'] = 'warning';
             $notes .= ' ' . self::translate('aFinaKoFi::global.health_silent_message', ['connection' => $connection->id()]);
+        }
+
+        // Advice only: differences found by the last export import wait for the operator.
+        $last = \Illuminate\Support\Facades\Schema::hasTable(Reconciler::TABLE) ? Reconciler::last($connection) : null;
+
+        if ($last !== null) {
+            $found = (int) $last->mismatched + (int) $last->missing;
+            $checks['reconciliation'] = $found > 0 ? 'warning' : 'ok';
+            $found > 0 && $notes .= ' ' . self::translate('aFinaKoFi::global.health_reconciliation', ['mismatched' => $last->mismatched, 'missing' => $last->missing]);
         }
 
         $checks['webhook_url'] = $webhookUrl;

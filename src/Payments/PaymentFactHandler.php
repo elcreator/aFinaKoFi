@@ -38,6 +38,9 @@ final class PaymentFactHandler implements KofiEventHandler
         'shop_order' => 'shop_order',
     ];
 
+    /** `evidence_ref` of a fact first seen in an export, not in a webhook. */
+    public const IMPORT_EVIDENCE = 'import';
+
     public const ALIAS = 'kofi_transaction_id';
 
     /** Most shop items kept per order; a longer list is cut, the amount stays the order's. */
@@ -65,6 +68,21 @@ final class PaymentFactHandler implements KofiEventHandler
 
     public function handle(Connection $connection, KofiEvent $event, string $environment): void
     {
+        // Thrown after the commit, so the kernel's conflict row stays; the stored event is quarantined
+        // and shows in the connection's health instead of passing as processed.
+        if ($this->store($connection, $event, $environment, '') === CanonicalFactResult::QUARANTINED) {
+            throw new UnprocessableWebhookException('fact_conflict');
+        }
+    }
+
+    /** Records a payment found in a Ko-fi export, with evidence `import`; returns the kernel's status (created, existing, quarantined). */
+    public function import(Connection $connection, KofiEvent $event, string $environment): string
+    {
+        return $this->store($connection, $event, $environment, self::IMPORT_EVIDENCE);
+    }
+
+    private function store(Connection $connection, KofiEvent $event, string $environment, string $evidenceRef): string
+    {
         if ($event->problem !== null) {
             throw new UnprocessableWebhookException($event->problem);
         }
@@ -76,9 +94,10 @@ final class PaymentFactHandler implements KofiEventHandler
         $occurred = $this->occurredAt($data['timestamp'] ?? null);
         $extras = $this->extras($family, $data);
 
-        $status = DB::transaction(function () use ($connection, $event, $environment, $receipt, $money, $occurred, $extras) {
+        return DB::transaction(function () use ($connection, $event, $environment, $evidenceRef, $receipt, $money, $occurred, $extras) {
             $result = $this->facts->record(new FactCandidate(
                 self::CAPTURED, self::PRODUCER, self::PROVIDER, $connection->accountKey(), $environment, $receipt, $money, $occurred,
+                evidenceRef: $evidenceRef,
                 aliases: $event->test ? [] : [self::ALIAS => (string) $event->transactionId],
                 context: $extras,
             ));
@@ -106,16 +125,10 @@ final class PaymentFactHandler implements KofiEventHandler
 
             return $result->status;
         });
-
-        // Thrown after the commit, so the kernel's conflict row stays; the stored event is quarantined
-        // and shows in the connection's health instead of passing as processed.
-        if ($status === CanonicalFactResult::QUARANTINED) {
-            throw new UnprocessableWebhookException('fact_conflict');
-        }
     }
 
     /** Decimal string parsed by the currency's exponent, never through a float. */
-    private function money(mixed $amount, mixed $currency): Money
+    public static function money(mixed $amount, mixed $currency): Money
     {
         if (!is_string($currency) || preg_match('/^[A-Z]{3}\z/', $currency) !== 1 || CurrencyTable::exponent($currency) === null) {
             throw new UnprocessableWebhookException('ambiguous_currency');
