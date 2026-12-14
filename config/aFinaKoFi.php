@@ -22,9 +22,11 @@ return [
     'subscriptions' => [
         // Days a subscription stays active after its monthly period ended without a new payment.
         'grace_days' => 3,
-        // Days without any webhook, while subscriptions are active, before health warns; 0 turns the warning off.
+        // Days without any webhook, while subscriptions are active, before health warns.
         // `afinakofi:dismiss-silence {connection}` hides it for one connection until its next Ko-fi event.
         'silent_days' => 35,
+        // false turns the silence warning off for every connection.
+        'silence_warning' => true,
     ],
 
     // Page button: the Ko-fi page name, label (empty = default) and colour. Snippet parameters override these.

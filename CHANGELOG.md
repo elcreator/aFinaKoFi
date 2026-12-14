@@ -16,7 +16,7 @@
 - Fixed: A data subject request by transaction id for a deleted connection now finds, exports and erases all of the subscriber's stored events, not only the named one: the events of the subscriber's linked transactions and other events with their emails are found without the connection's key secret, before the erasure clears the links.
 - Fixed: After an erasure, the retention scrub no longer restores the erased subscriber's link on their other transactions: `kofi_erased_subscribers` keeps an opaque digest of the erased subscriber key, and the scrub skips any key found there.
 - Fixed: The silence warning no longer disappears during a long outage once every subscription has lapsed: it holds until any Ko-fi event arrives. A subscription counts as active at the last event through its period end plus `subscriptions.grace_days`, so one kept active only by its grace keeps the warning too.
-- Added: `afinakofi:dismiss-silence {connection}` hides the silence warning of a connection until its next Ko-fi event (`kofi_activity.silence_dismissed_for`); `subscriptions.silent_days = 0` still turns it off everywhere.
+- Added: `afinakofi:dismiss-silence {connection}` hides the silence warning of a connection until its next Ko-fi event (`kofi_activity.silence_dismissed_for`); `subscriptions.silence_warning = false` turns it off everywhere. The health message names that command with the connection id.
 - Added: Configuration reference (`docs/configuration.md`), with a test that it lists every config key and environment variable.
 - Changed: README shortened, docs pages added (button, known limits).
 

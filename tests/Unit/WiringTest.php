@@ -216,6 +216,24 @@ it('passes the configured grace days to the silence warning', function (int $gra
     expect(isset($this->app->make(KofiConnector::class)->health($this->connection)['checks']['silent']))->toBe($warns);
 })->with(['no grace' => [0, false], 'default grace' => [3, true]]);
 
+it('turns the silence warning off everywhere with subscriptions.silence_warning and names the dismiss command', function (bool $on) {
+    $this->app->instance('translator', new Illuminate\Translation\Translator(new Illuminate\Translation\FileLoader(new Illuminate\Filesystem\Filesystem(), kofiPath('lang')), 'en'));
+    $this->app->make('config')->set('cms.settings.aFinaKoFi.subscriptions.silence_warning', $on);
+    (new aFinaKoFiServiceProvider($this->app))->register();
+    (new aFinaKoFiServiceProvider($this->app))->boot();
+    $key = ['connection_id' => $this->connection->id(), 'environment' => 'live'];
+    DB::table('kofi_activity')->insert($key + ['last_event_at' => time() - 40 * 86400]);
+    DB::table('kofi_subscriptions')->insert($key + [
+        'subscriber_key' => str_repeat('a', 64), 'subscription_id' => 'sub-1', 'tier_name' => null, 'status' => 'active',
+        'first_payment_at' => time() - 41 * 86400, 'last_payment_at' => time() - 41 * 86400, 'period_end' => time() - 10 * 86400, 'revision' => 1,
+    ]);
+    $report = $this->app->make(KofiConnector::class)->health($this->connection);
+    $command = 'php artisan afinakofi:dismiss-silence ' . $this->connection->id() . '`';
+
+    expect(isset($report['checks']['silent']))->toBe($on)
+        ->and(str_contains(json_encode($report, JSON_UNESCAPED_SLASHES), $command))->toBe($on);
+})->with(['on' => [true], 'off' => [false]]);
+
 it('dismisses the silence warning from the console and refuses an unknown connection', function () {
     $this->app->instance('translator', new Illuminate\Translation\Translator(new Illuminate\Translation\FileLoader(new Illuminate\Filesystem\Filesystem(), kofiPath('lang')), 'en'));
     (new aFinaKoFiServiceProvider($this->app))->boot();

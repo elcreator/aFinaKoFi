@@ -160,7 +160,7 @@ final class KofiConnector implements ConnectorInterface
 
         if ($this->subscriptions?->silent($connection)) {
             $checks['silent'] = 'warning';
-            $notes .= ' ' . self::translate('aFinaKoFi::global.health_silent_message');
+            $notes .= ' ' . self::translate('aFinaKoFi::global.health_silent_message', ['connection' => $connection->id()]);
         }
 
         $checks['webhook_url'] = $webhookUrl;
