@@ -223,8 +223,8 @@ final class KofiSubjectData
     /**
      * The subject's events plus the not yet erased events of its subscribers: an email left on one
      * would recompute the same key and reach a later subscription of that person. Events of the subscriber's
-     * linked transactions, and other events with their emails, are found without the connection's secret, so a
-     * deleted connection does not leave them behind once the erasure clears the links.
+     * linked transactions are found without the connection's secret, and so, for a deleted connection, are other
+     * events with their emails, so those are not left behind once the erasure clears the links.
      *
      * @param array<string, array<string, true>> $subscriberKeys subscriber keys by connection id
      * @param list<object> $rows
@@ -239,7 +239,7 @@ final class KofiSubjectData
         }
 
         foreach ($subscriberKeys as $connectionId => $keys) {
-            $emails = [];
+            $byTransaction = [];
             $linked = DB::table(SubscriptionStateHandler::APPLIED_TABLE)->where('connection_id', $connectionId)
                 ->whereIn('subscriber_key', array_map('strval', array_keys($keys)))->pluck('transaction_id')->all();
 
@@ -248,7 +248,7 @@ final class KofiSubjectData
                     $found[$event->id] = $event;
 
                     if (($email = self::payloadEmail($event->payload)) !== null) {
-                        $emails[$email] = true;
+                        $byTransaction[$event->kofi_transaction_id][$email] = true;
                     }
                 }
             }
@@ -256,11 +256,23 @@ final class KofiSubjectData
             try {
                 $connection = $this->keys?->connection((string) $connectionId);
             } catch (\Elcreator\aFina\Connections\ConnectionException) {
-                $connection = null; // a deleted connection took its secret: match by the linked events' emails only
+                $connection = null;
             }
 
-            if ($connection === null && $emails === []) {
-                continue;
+            // Without the secret (deleted connection) the linked events' emails stand in for the key, but only from a
+            // transaction whose deliveries all carry one email: a replay under another email may be someone else.
+            $emails = [];
+
+            if ($connection === null) {
+                foreach ($byTransaction as $candidates) {
+                    if (count($candidates) === 1) {
+                        $emails += $candidates;
+                    }
+                }
+
+                if ($emails === []) {
+                    continue;
+                }
             }
 
             $byEmail = [];
@@ -272,8 +284,8 @@ final class KofiSubjectData
                             continue;
                         }
 
-                        if (isset($emails[$email])
-                            || ($connection !== null && isset($keys[$byEmail[$email] ??= (string) $this->keys->find($connection, $email)]))) {
+                        if ($connection === null ? isset($emails[$email])
+                            : isset($keys[$byEmail[$email] ??= (string) $this->keys->find($connection, $email)])) {
                             $found[$event->id] = $event;
                         }
                     }

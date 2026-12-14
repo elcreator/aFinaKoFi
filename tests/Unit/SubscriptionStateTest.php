@@ -484,6 +484,25 @@ it('finds, exports and erases every event of the subscriber by transaction id af
         ->and($data->count(null, [$al->data['kofi_transaction_id']]))->toBe(2);
 });
 
+it('does not follow a replay under another email to that person\'s events after the connection was deleted', function () {
+    $jo = kofiPaidAt(KOFI_T0);
+    $replay = KofiEvent::fromPayload(['message_id' => 'replay-al', 'email' => 'al@example.com'] + $jo->data);
+    $alTip = KofiEvent::fromPayload(kofiFixture('single-tip', ['message_id' => 'tip-al', 'kofi_transaction_id' => 'tip-tx-al', 'email' => 'al@example.com']));
+    $store = new KofiEventStore(null, $this->keys);
+    ($this->pay)($jo);
+
+    foreach ([$jo, $replay, $alTip] as $event) {
+        $store->keep($this->connection, $event, 'live');
+    }
+
+    $this->repo->delete($this->connection->id(), $this->repo->get($this->connection->id())->configRevision());
+    $data = new KofiSubjectData($this->keys);
+
+    // Both deliveries of the named transaction go; the other person's tip stays.
+    expect($data->erase(null, [$jo->data['kofi_transaction_id']], 'admin', 'request'))->toBe(3)
+        ->and(DB::table('afina_kofi_events')->whereNull('erased_at')->pluck('kofi_transaction_id')->all())->toBe(['tip-tx-al']);
+});
+
 it('lapses through the scheduled command and registers it', function () {
     $this->now = time() - 80 * KOFI_DAY;
     ($this->pay)(kofiPaidAt($this->now));
