@@ -11,6 +11,9 @@ return [
     'field_label' => 'Display name',
     'field_page' => 'Ko-fi page name',
     'field_verification_token' => 'Verification token',
+    'field_account_help' => 'A short name for this connection, such as main: letters, digits, dots, dashes or underscores. It cannot be changed later.',
+    'field_verification_token_help' => 'From Ko-fi: Settings, API, Webhooks (Advanced). No spaces.',
+    'field_page_help' => 'The name at the end of your page address (ko-fi.com/yourname).',
 
     'webhook_url_help' => 'Paste this address into Ko-fi under Settings, API, Webhooks.',
 

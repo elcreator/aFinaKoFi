@@ -24,9 +24,9 @@ aFina (>= 0.1.27) and Evolution CMS ^3.5.9 are required.
 
 ## Set up in Ko-fi
 
-1. In aFina, add a Ko-fi connection and set the page name and, once copied, the verification token.
+1. In Ko-fi open Settings, API, Webhooks and copy the verification token. In aFina, add a Ko-fi connection with a short account name (such as `main`), the page name and that token.
 2. Get the webhook address: the connection health message shows it, or run `php artisan afinakofi:webhook-url <connection id>`.
-3. In Ko-fi open Settings, API, Webhooks. Paste the address (https only) and copy the verification token into the connection.
+3. Paste the address (https only) into the same page in Ko-fi.
 4. If you regenerate the token in Ko-fi, the old one stops working: update it in the connection.
 
 ## Documentation

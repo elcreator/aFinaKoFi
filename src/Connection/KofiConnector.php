@@ -20,6 +20,10 @@ use Illuminate\Container\Container;
 final class KofiConnector implements ConnectorInterface
 {
     public const ID = 'kofi';
+    /** The owner's short name for the connection. */
+    public const ACCOUNT_PATTERN = '[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}';
+    /** A page name, or the page's address pasted whole (ConnectionSettings keeps the name). */
+    private const PAGE_PATTERN = '(?:(?:[Hh][Tt][Tt][Pp][Ss]?://)?(?:[Ww]{3}\.)?[Kk][Oo]-[Ff][Ii]\.[Cc][Oo][Mm]/)?/*[A-Za-z0-9_.\-]{1,64}/*';
 
     /**
      * @param \Closure(): string    $siteUrl     public base URL of the site
@@ -36,19 +40,22 @@ final class KofiConnector implements ConnectorInterface
 
     public static function manifest(): ConnectorManifest
     {
-        $field = static fn (string $key, string $type, bool $required = false): array => [
+        $field = static fn (string $key, string $type, bool $required = false, array $more = []): array => $more + [
             'key' => $key, 'type' => $type, 'label' => 'aFinaKoFi::global.field_' . $key, 'required' => $required,
         ];
 
         return new ConnectorManifest(
+            // aFina before 0.1.72 takes no account form.
+            ...(property_exists(ConnectorManifest::class, 'accountPattern')
+                ? ['accountPattern' => self::ACCOUNT_PATTERN, 'accountHelp' => 'aFinaKoFi::global.field_account_help'] : []),
             id: self::ID,
             labelKey: 'aFinaKoFi::global.connector_kofi',
             package: 'elcreator/afinakofi',
             version: aFinaKoFiServiceProvider::VERSION,
             type: 'notifications',
             domains: ['support', 'membership'],
-            publicSettings: [$field('label', 'string'), $field('page', 'string')],
-            secretSettings: [$field('verification_token', 'string', true)],
+            publicSettings: [$field('label', 'string'), $field('page', 'string', false, ['pattern' => self::PAGE_PATTERN, 'help' => 'aFinaKoFi::global.field_page_help'])],
+            secretSettings: [$field('verification_token', 'string', true, ['pattern' => '\S{1,256}', 'help' => 'aFinaKoFi::global.field_verification_token_help'])],
             operations: [],
             environments: ConnectionSettings::ENVIRONMENTS,
             connectorClass: self::class,
