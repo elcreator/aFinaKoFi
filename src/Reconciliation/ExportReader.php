@@ -8,6 +8,7 @@ use Elcreator\aFinaKoFi\Webhooks\KofiEvent;
  * Reads a Ko-fi transaction export (CSV). Ko-fi's public documentation does not describe the export,
  * so every column name and value below is UNVERIFIED: headers are matched by name, case and punctuation
  * ignored, against the aliases in COLUMNS, and a row that does not fit is skipped and counted, never guessed.
+ * Ko-fi support confirmed (2026-12-16) that the format is not fixed: columns may be added or reordered.
  * Only the columns listed there are read; names, emails, messages and addresses in the file are never looked at.
  */
 final class ExportReader
@@ -52,9 +53,19 @@ final class ExportReader
         foreach ($header as $index => $name) {
             $field = self::COLUMNS[preg_replace('/[^a-z0-9]/', '', strtolower((string) $name))] ?? null;
 
-            if ($field !== null && !isset($map[$field])) {
-                $map[$field] = $index;
+            if ($field === null) {
+                continue;
             }
+
+            // Ko-fi may add or reorder columns, so position must never decide which of two amounts is booked.
+            if (isset($map[$field])) {
+                $out['error'] = 'ambiguous_column_' . $field;
+                fclose($handle);
+
+                return $out;
+            }
+
+            $map[$field] = $index;
         }
 
         foreach (['txid', 'type', 'amount', 'currency'] as $required) {
