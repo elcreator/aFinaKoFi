@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: `afinakofi:import` refuses an export where two columns match the same field (`ambiguous_column_amount`, for example `Received` and `Total`) instead of using whichever comes first. Ko-fi may reorder columns, so the recorded amount could depend on their order.
+- Changed: The docs say where Ko-fi's CSV export is, and what Ko-fi support confirmed about webhook retries, cancellations, refunds and the export format.
 - Added: The connection form asks for a short account name and checks the page and the verification token before anything is stored (with aFina 0.1.72).
 - Added: `afinakofi:import` reconciles a Ko-fi CSV export with the recorded facts: a payment missed by the webhooks becomes a fact with evidence `import`, known payments stay as they are, and amount or currency differences and facts missing from the export are reported (command output, `kofi_reconciliations`, a health warning) without any correction. The export format is not documented by Ko-fi, so the columns are unverified (`docs/reconciliation.md`).
 - Changed: The on/off switch is now `enabled` (`AFINAKOFI_ENABLED`), replacing `enable` (`AFINAKOFI_ENABLE`). When off, only the data subject listener is registered; commands and the `kofiButton` snippet are no longer registered either.

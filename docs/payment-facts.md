@@ -22,4 +22,4 @@ Every payment (donation, subscription payment, commission, shop order) becomes a
 
 ## Manual refunds
 
-Ko-fi does not report refunds or chargebacks. If you refund a supporter in Ko-fi or PayPal/Stripe, record the refund by hand in aFina if your books need it.
+Ko-fi does not report refunds or chargebacks. Look for them in your PayPal or Stripe account and record them by hand in aFina if your books need it.

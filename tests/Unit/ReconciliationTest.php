@@ -49,6 +49,34 @@ it('refuses an export without the needed columns', function () {
     unlink($file);
 });
 
+it('reads the same rows whatever the column order', function () {
+    $file = sys_get_temp_dir() . '/kofi-order-' . uniqid() . '.csv';
+    $out = fopen($file, 'wb');
+
+    foreach (file(kofiPath('tests/Fixtures/export.csv'), FILE_IGNORE_NEW_LINES) as $line) {
+        fputcsv($out, array_reverse(str_getcsv($line, ',', '"', '')), ',', '"', '');
+    }
+
+    fclose($out);
+
+    expect((new ExportReader())->read($file))->toBe($this->export);
+    unlink($file);
+});
+
+it('refuses an export where two columns match one field instead of picking one by position', function (string $header, string $error) {
+    $file = sys_get_temp_dir() . '/kofi-ambiguous-' . uniqid() . '.csv';
+    file_put_contents($file, $header . "\n");
+    $export = (new ExportReader())->read($file);
+
+    expect($export['error'])->toBe($error)->and($export['rows'])->toBe([]);
+    unlink($file);
+})->with([
+    'net before gross' => ['TransactionId,Type,Currency,Received,Total', 'ambiguous_column_amount'],
+    'gross before net' => ['TransactionId,Type,Currency,Total,Received', 'ambiguous_column_amount'],
+    'repeated header' => ['TransactionId,Type,Currency,Amount,Currency', 'ambiguous_column_currency'],
+    'two times' => ['TransactionId,Type,Currency,Amount,Date,Timestamp', 'ambiguous_column_time'],
+]);
+
 it('records a payment whose webhook was missed once, with evidence import', function () {
     $report = ($this->run)();
 
