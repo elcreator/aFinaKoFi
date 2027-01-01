@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed: aFina 0.1.68 or newer is required; the suite does not pass on an older one.
 - Fixed: `afinakofi:import` refuses an export where two columns match the same field (`ambiguous_column_amount`, for example `Received` and `Total`) instead of using whichever comes first. Ko-fi may reorder columns, so the recorded amount could depend on their order.
 - Changed: The docs say where Ko-fi's CSV export is, and what Ko-fi support confirmed about webhook retries, cancellations, refunds and the export format.
 - Added: The connection form asks for a short account name and checks the page and the verification token before anything is stored (with aFina 0.1.72).

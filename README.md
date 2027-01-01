@@ -17,10 +17,15 @@ It needs aFina only: no sCommerce, no Finance layer.
 ## Install
 
 ```
-composer require elcreator/afinakofi
+cd core
+php artisan package:installrequire elcreator/afinakofi "*"
+php artisan migrate
 ```
 
-aFina (>= 0.1.27) and Evolution CMS ^3.5.9 are required.
+The CMS's own command adds the package to `core/custom/composer.json` and puts the previous state back when the
+installation fails.
+
+aFina (>= 0.1.68) and Evolution CMS ^3.5.9 are required.
 
 ## Set up in Ko-fi
 
