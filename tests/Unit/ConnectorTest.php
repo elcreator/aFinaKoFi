@@ -238,7 +238,8 @@ it('normalizes a pasted Ko-fi URL where the page is read and flags an invalid pa
 it('requires a real minimum aFina version', function () {
     $composer = json_decode((string) file_get_contents(kofiPath('composer.json')), true);
 
-    expect($composer['require']['elcreator/afina'])->toBe('^0.1.27');
+    expect($composer['require']['elcreator/afina'])->toBe('^0.1.68 || dev-main')
+        ->and(file_get_contents(dirname(__DIR__, 2) . '/README.md'))->toContain('aFina (>= 0.1.68)');
 });
 
 it('puts the webhook URL into the ready message', function () {
